@@ -1,0 +1,26 @@
+# --- Confidential / generated data: never commit (AD-15, AD-16) ---
+data/
+*.pdf
+*.PDF
+models/
+benchmarks/results/
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
