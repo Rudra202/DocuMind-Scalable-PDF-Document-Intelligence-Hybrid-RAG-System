@@ -8,6 +8,7 @@ dependencies = [
     "pypdfium2==5.15.2",          # BSD-3-Clause / Apache-2.0 (PDFium)
     "pydantic-settings==2.16.4",  # MIT
     "fastembed==0.9.1",           # Apache-2.0 (pulls onnxruntime, MIT)
+    "psycopg[binary]==3.3.10",    # LGPL-3.0 (unmodified library use); bundles libpq (PostgreSQL), OpenSSL 3 (Apache-2.0)
 ]
 
 [project.optional-dependencies]

@@ -8,7 +8,7 @@ _Last updated: 2026-12-11_
 |---|---|
 | Current phase | Implementation (mentor-aligned MVP, 14–24 h deadline) |
 | Last completed | **Batch B1 — Foundation (extraction, chunking, embeddings)** ✅ verified |
-| Next | B0 (WSL2 + Docker + pgvector on 5435) — **awaiting approval**; then B2 |
+| Next | B0 (WSL2 + Docker + pgvector on 5435) — approved; Step C ✅, psycopg ✅, AC benchmark ✅; **Step A awaiting final confirmation** |
 | Overall completion | ~20% |
 
 Batches: B0 infra · **B1 foundation ✅** · B2 schema + ingestion + job queue · B3 search + API · B4 OCR · B5 datasets + benchmarks · B6 results write-up.
@@ -34,7 +34,7 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 ### Batch B1 — Foundation ✅ (2026-12-11)
 | Item | Result |
 |---|---|
-| Git | `git init -b main` (no commits yet) |
+| Git | `git init -b main`; B1 committed as `2564ffa` |
 | Virtual env | `.venv` with Python 3.12.10 |
 | Licences | All 42 packages checked before install (§6). No copyleft code in the Windows binaries. |
 | Code | config, hashing, extraction, chunking, embeddings (§8) |
@@ -49,6 +49,7 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 | CPU | Intel Core Ultra 9 185H, 16 cores / 22 threads | ~108 GFLOPS measured (numpy, on battery) |
 | RAM | 31.4 GB | Ample |
 | GPU | Intel Arc integrated, no NVIDIA/CUDA | Embeddings run on CPU (possible OpenVINO option, §12) |
+| B0 pre-check (2026-12-11) | Win 11 Home build 26300; hypervisor present; 5435 free; **Windows already has a pending update reboot** | WSL reboot will also apply pending updates |
 | Disk | C: ~226 GB free, D: ~597 GB free | Fine |
 | Python / git / Node | 3.12.10 / 2.56.0 / v24.21.0 | |
 | WSL / Docker | **Not installed** | Blocks B2+ (pgvector) |
@@ -104,6 +105,8 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 | reportlab (dev) | 5.1.3 | BSD |
 | pytest (dev) | 9.2.0 | MIT |
 
+| psycopg[binary] | 3.3.10 | LGPL-3.0 (unmodified library use is fine; ship LGPL notice if distributed). Wheel bundles libpq (PostgreSQL License) + OpenSSL 3 (Apache-2.0); extra dep tzdata (Apache-2.0). Installed 2026-12-11 for B0 verification / B2 |
+
 Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), tokenizers (Apache-2.0), huggingface_hub (Apache-2.0), py_rust_stemmers 0.1.8 (MIT — verified from wheel LICENSE), pillow (MIT-CMU), certifi (MPL-2.0), tqdm (MPL-2.0 AND MIT), pydantic (MIT), others MIT/BSD/Apache/PSF. **No GPL/AGPL.** `pip check`: no broken requirements.
 
 ### Models
@@ -115,7 +118,7 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | Item | Batch | Licence |
 |---|---|---|
 | WSL2 + Ubuntu, Docker Engine + Compose, `pgvector/pgvector` image | B0 | Free / Apache-2.0 / PostgreSQL |
-| psycopg 3 (binary), pgvector-python | B2 | LGPL-3.0 (psycopg — library use is fine; verify) / MIT |
+| pgvector-python 0.5.1 | B2 | MIT (psycopg already installed) |
 | FastAPI, Uvicorn, python-multipart, httpx | B3 | MIT/BSD |
 | Tesseract (Windows installer) + pytesseract | B4 | Apache-2.0 |
 
@@ -127,8 +130,8 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | W-2 | MinIO community edition changes | **Not applicable** — MinIO removed (AD-23) |
 | W-3 | Eval libraries default to paid OpenAI judges; Unstructured sells hosted API | Still relevant: own evaluation script, local only |
 | W-4 | Docker Desktop paid for larger companies | Active — use Docker Engine in WSL2 |
-| W-5 | Quantized model conversion `Qdrant/bge-small-en-v1.5-onnx-Q` has no licence file; original BAAI model is MIT | **Open** — confirm on the Hugging Face model card |
-| W-6 | psycopg 3 is LGPL-3.0 | Check at B2 (normally fine for unmodified library use) |
+| W-5 | Quantized model conversion `Qdrant/bge-small-en-v1.5-onnx-Q` has no licence file; original BAAI model is MIT | **Resolved 2026-12-11** — Hugging Face model card and tags declare `license: mit` (same as BAAI original); repo commit `aa8f8b06…` = our downloaded snapshot |
+| W-6 | psycopg 3 is LGPL-3.0 | **Checked** — fine for unmodified library use; include LGPL notice if the software is ever distributed |
 
 ## 8. Files Created / Modified
 
@@ -144,6 +147,8 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | `src/docintel/chunking.py` | Created (B1) | Page-aware overlapping chunks with offsets |
 | `src/docintel/embeddings.py` | Created (B1) | Real (fastembed) + fake embedders |
 | `tests/conftest.py`, `tests/test_*.py` (5 files) | Created (B1) | 26 tests; test PDFs generated on the fly |
+| `pyproject.toml` | Modified (B0 prep) | Added pinned `psycopg[binary]==3.3.10` |
+| `C:\Users\user\.wslconfig` | Created (B0 prep, outside project, approved) | WSL2 limits: memory=6GB, processors=8. Delete to restore defaults |
 
 ## 9. Tests Performed
 
@@ -163,15 +168,47 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | Timing | hash 0.006 s · extract 0.20 s · chunk <0.001 s · model load 1.4 s · embed 4.3 s |
 | Retrieval spot-check | "attention heads" → p.5 ✅ · "BLEU English-to-German" → p.8 ✅ · "optimizer / LR schedule" → p.7 (hardware section; optimizer text is the adjacent chunk) ⚠️ |
 
-### Embedding throughput — actual measurements (on battery, browser running)
-| Run | Chunks/s |
-|---|---|
-| Real-PDF run, batch 64 | 12 |
-| Thread/batch sweep (none/8/16 threads × batch 16/64/256) | 8.7 – 14.7 |
-| Re-run under heavier background load | 3.6 – 6.3 (incl. 6-process parallel) |
+### Embedding throughput — first measurements (on battery, browser running; superseded)
+Real-PDF run 12 chunks/s; sweep 8.7–14.7; under heavier load 3.6–6.3. The earlier "~9 h for 10k" figure was a projection, never a measurement.
 
-Diagnosis: compute-bound, not a bug. ~1,000-char chunk ≈ 250 tokens × 12 layers ≈ 10+ GFLOP per chunk; CPU measured ~108 GFLOPS → ~10 chunks/s expected. Threads/batch size barely matter.
-**Projection (not measured):** 10,000 PDFs × ~40 chunks ≈ 400k chunks → **~9 h at 12 chunks/s**.
+### Embedding throughput — AC power benchmark (2026-12-11, 12:54–13:08) — ACTUAL
+Conditions: AC power (BatteryStatus=2), power mode overlay "Best performance", browser still open (12 processes), CPU 17% busy before start. Input: real chunks from the arXiv PDF, avg 865 chars. Model: bge-small-en-v1.5 (quantized ONNX), CPU.
+
+**Single process (threads × batch), two runs each:**
+| Config | Chunks/s | Avg CPU busy | Avg CPU clock* |
+|---|---|---|---|
+| default threads (22), batch 32 | 10.5 / 9.9 | 82% | **75%** (throttled) |
+| default threads, batch 64 | 9.1 / 8.5 | (same run window) | |
+| 6 threads, batch 32 | 6.7 / 9.2 | | |
+| 8 threads, batch 32 | 11.6 / 11.7 | 40% | 107% |
+| 16 threads, batch 32 | 13.6 / 13.8 | | |
+
+**Independent worker processes (our B2 design), 240 chunks per worker, common start:**
+| Config | Total chunks | Wall time | Chunks/s (total) |
+|---|---|---|---|
+| 1 worker × 8 threads | 240 | 19.7 s | 12.2 |
+| **2 workers × 8 threads** | 480 | 32.4 s | **14.8** (best) |
+| 2 workers × 4 threads | 480 | 37.9 s | 12.7 |
+| 3 workers × 4 threads | 720 | 52.7 s | 13.7 |
+| 4 workers × 4 threads | 960 | 66.8 s | 14.4 |
+Worker-run resources: avg CPU busy 64%, avg clock 85%, Python memory ≤ 3.8 GB (≈0.95 GB per worker), free RAM never below 17.0 GB. No instability.
+
+*"CPU clock" = Windows `% Processor Performance` (100% = base frequency).
+
+**Findings**
+1. **Ceiling ≈ 12–15 chunks/s on this laptop**, regardless of threads, batch size or process count. AC power did not materially change it (battery 9–15 → AC 10–15).
+2. Cause: compute-bound + CPU power/thermal limit. Using all cores drops the clock to ~75% of base, so more threads do not add speed.
+3. **fastembed's built-in `parallel=` mode stalls on Windows** (workers loaded the model, then sat at ~0% CPU for 4+ min; earlier run ended in `queue.Empty`). → Do not use it; use our own independent worker processes.
+4. **Recommended config:** 2 embedding workers × 8 threads (14.8 chunks/s, CPU ~64%, leaves headroom). 1 × 8 threads (12.2 chunks/s, CPU ~40%) when the laptop is in use.
+
+**Revised 10,000-PDF projection (from the measured 14.8 chunks/s; PROJECTION, not a measurement):**
+| Chunks per PDF | Example | Total chunks | Embedding time |
+|---|---|---|---|
+| 40 | ~20-page real-world PDFs | 400,000 | **~7.5 h** |
+| 10 | ~5-page synthetic PDFs | 100,000 | ~1.9 h |
+| 2 | 1-page synthetic PDFs | 20,000 | ~23 min |
+| (real set) 50 PDFs × ~52 | arXiv-like papers | ~2,600 | ~3 min |
+Extraction (~0.2 s per 15-page PDF) and DB writes are additional but much smaller.
 
 ## 10. Important Concepts Learned
 
@@ -199,17 +236,18 @@ Diagnosis: compute-bound, not a bug. ~1,000-char chunk ≈ 250 tokens × 12 laye
 | Q-1 | Which public source for the 20–50 real PDFs (e.g. arXiv, government reports)? | B5 (sooner helps B2 testing) |
 | Q-3 | ~~MinIO status~~ | Closed (MinIO removed) |
 | Q-4 | Duplicate detection needs the DB → covered by B2 schema | Closed |
-| Q-6 | **Embedding throughput for 10k:** choose one or more — (a) re-benchmark on AC power / "Best performance"; (b) keep synthetic PDFs short (fewer chunks); (c) faster model, e.g. all-MiniLM-L6-v2 (6 layers, ~2× faster, lower quality); (d) Intel iGPU via OpenVINO (new dependency); (e) real embeddings for real PDFs + a measured 10k subset, fake embeddings for the full 10k capacity run (allowed by AD-10) | Before B5 |
-| Q-7 | Confirm W-5 (licence of the quantized model conversion) | Before any external distribution |
-| Q-8 | Commit B1 to git now? | Next step |
+| Q-6 | **Embedding throughput for 10k** — (a) AC benchmark ✅ done: ceiling 14.8 chunks/s. Remaining options: (b) keep synthetic PDFs short (fewer chunks); (c) faster model, e.g. all-MiniLM-L6-v2 (6 layers, ~2× faster, lower quality); (d) Intel iGPU via OpenVINO (new dependency); (e) real embeddings for real PDFs + a measured subset, fake embeddings for the full 10k capacity run (allowed by AD-10) | Before B5 |
+| Q-7 | ~~Confirm W-5~~ | Closed — MIT verified |
+| Q-8 | ~~Commit B1?~~ | Closed — commit `2564ffa` (16 files, no data/models/secrets) |
 
 ## 13. Known Issues
 
 | Issue | Impact | Plan |
 |---|---|---|
 | WSL2 / Docker not installed | Blocks B2+ | B0, with approval |
-| Embedding ~5–15 chunks/s on battery | Full real-embedding 10k run ≈ 9 h+ | Q-6 |
-| On battery, power-efficiency mode | Unstable benchmark numbers | Run benchmarks on AC |
+| Embedding ceiling ~15 chunks/s (measured on AC) | Real-embedding 10k run ≈ 7.5 h at 40 chunks/PDF (projection) | Q-6 |
+| fastembed `parallel=` stalls on Windows | Built-in multiprocessing unusable | Use own worker processes (B2 design) |
+| CPU throttles to ~75% clock with all cores busy | More threads ≠ more speed | Cap embedding at 2 workers × 8 threads |
 | HF cache symlink warning on Windows | Harmless (files copied, not linked) | Ignore or set `HF_HUB_DISABLE_SYMLINKS_WARNING=1` |
 | Tesseract not installed | Blocks B4 | Approval at B4 |
 | No MSVC build tools | Wheel-only packages locally | AD-19 |
