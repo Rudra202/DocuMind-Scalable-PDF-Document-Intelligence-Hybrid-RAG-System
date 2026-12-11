@@ -23,4 +23,5 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 markers = [
     "model: uses the real local embedding model (downloads it on first run)",
+    "integration: needs the project PostgreSQL + pgvector on 127.0.0.1:5435 (skipped as BLOCKED if unreachable)",
 ]

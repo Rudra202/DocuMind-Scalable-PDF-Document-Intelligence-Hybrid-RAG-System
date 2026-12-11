@@ -33,6 +33,7 @@ class FastEmbedEmbedder:
         batch_size: int = 64,
         query_prefix: str = "",
         threads: int | None = None,
+        local_files_only: bool = False,
     ) -> None:
         from fastembed import TextEmbedding  # imported here: loading onnxruntime is slow
 
@@ -44,7 +45,10 @@ class FastEmbedEmbedder:
         self.batch_size = batch_size
         self.query_prefix = query_prefix
         Path(cache_dir).mkdir(parents=True, exist_ok=True)
-        self._model = TextEmbedding(model_name=model_name, cache_dir=str(cache_dir), threads=threads)
+        kwargs = {"local_files_only": True} if local_files_only else {}
+        self._model = TextEmbedding(
+            model_name=model_name, cache_dir=str(cache_dir), threads=threads, **kwargs
+        )
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
         if not texts:
@@ -79,10 +83,26 @@ class FakeEmbedder:
         return self._vector(text)
 
 
-def create_embedder(settings) -> FastEmbedEmbedder:
-    return FastEmbedEmbedder(
+def create_embedder(settings, threads: int | None = None) -> "FastEmbedEmbedder | FakeEmbedder":
+    """Build the configured embedder.
+
+    `embedder = "fake"` is for pipeline/performance simulation only (AD-10); every
+    vector it produces is stored with is_real = false so results are never mixed up.
+    With local_only (default) the model must already be in model_cache_dir: no download.
+    """
+    if settings.embedder == "fake":
+        return FakeEmbedder(settings.embedding_dimensions)
+    embedder = FastEmbedEmbedder(
         model_name=settings.embedding_model,
         cache_dir=settings.model_cache_dir,
         batch_size=settings.embedding_batch_size,
         query_prefix=settings.query_prefix,
+        threads=threads,
+        local_files_only=settings.local_only,
     )
+    if embedder.dimensions != settings.embedding_dimensions:
+        raise ValueError(
+            f"model {embedder.model_name} has {embedder.dimensions} dimensions, "
+            f"but the database column is vector({settings.embedding_dimensions})"
+        )
+    return embedder

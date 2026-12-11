@@ -7,11 +7,12 @@ _Last updated: 2026-12-11_
 | Item | Value |
 |---|---|
 | Current phase | Implementation (mentor-aligned MVP, 14–24 h deadline) |
-| Last completed | **Batch B1 — Foundation (extraction, chunking, embeddings)** ✅ verified |
-| Next | B0 (WSL2 + Docker + pgvector on 5435) — approved; Step C ✅, psycopg ✅, AC benchmark ✅; **Step A awaiting final confirmation** |
-| Overall completion | ~20% |
+| Last completed | **B0 ✅, B1 ✅, B2 ✅ complete (2026-12-12):** real DB (PostgreSQL 17.12 + pgvector 0.8.7, standalone Docker Engine in WSL), 165/165 tests, real-PDF test, and **persistence F verified** (container recreation + full `wsl --shutdown`: all data identical) |
+| Blocker | None. |
+| Next | (1) Commit E + B2 when the user asks. (2) B3 (search + API), only when approved. |
+| Overall completion | ~40% (B2 code complete; database verification outstanding) |
 
-Batches: B0 infra · **B1 foundation ✅** · B2 schema + ingestion + job queue · B3 search + API · B4 OCR · B5 datasets + benchmarks · B6 results write-up.
+Batches: B0 infra (Docker ✅, DB container ⛔ W-4) · **B1 foundation ✅** · **B2 schema + ingestion + job queue (code ✅, DB tests ⛔)** · B3 search + API · B4 OCR · B5 datasets + benchmarks · B6 results write-up.
 
 ## 2. Problem Statement (mentor — primary scope, do not expand)
 
@@ -42,6 +43,187 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 | Real-PDF pipeline | Public arXiv paper (15 pages): extract → chunk → embed → correct pages retrieved (§9) |
 | Embedding model | `BAAI/bge-small-en-v1.5` (fastembed source: `Qdrant/bge-small-en-v1.5-onnx-Q`, quantized ONNX, 65 MB in `models/`) |
 
+### Batch B0 — Infrastructure (in progress) — log
+| Step | Result |
+|---|---|
+| Prep: psycopg 3.3.10 | ✅ installed after licence check |
+| Prep: AC embedding benchmark | ✅ measured (§9); committed `bee7375` |
+| C: `C:\Users\user\.wslconfig` | ✅ created (memory=6GB, processors=8) |
+| A: `wsl --install --no-distribution` (2026-12-11) | ❌ **Failed, no system change.** Exit code 1, message "The Windows Subsystem for Linux is not installed. You can install by running 'wsl.exe --install'." No admin prompt. Cause: only the **inbox WSL launcher** exists (`wsl.exe` 10.0.26100.8737, no WSL app package); it supports only `--install` (no options), `--update`, `--status`, `--help`. Plain `--install` would also install the default distribution — not approved. |
+| A, Option 1 step 1: `wsl --update` (2026-12-11) | ❌ **Failed, no system change.** Same exit code 1 and same "not installed… run 'wsl.exe --install'" message; no admin prompt. Stopped as instructed (unexpected behaviour). The inbox launcher accepts only plain `--install`. |
+| Read-only check | winget v1.30.320 available; Microsoft Store present; WSL app package absent; Windows 11 Home 26H2 build 26300.10248 |
+| A, Option A step 1: `winget install --id Microsoft.WSL -e --source winget` (2026-12-11) | Pre-check ✅ ID `Microsoft.WSL`, source winget, publisher Microsoft Corp., v3.0.5, MIT, installer = MSIX bundle from `github.com/microsoft/WSL/releases/download/3.0.5/`, SHA256 `98cb1219…` verified by winget. ❌ **Install failed, nothing installed:** `0x80073d28` "administrator privileges are required"; winget did not self-elevate, no admin prompt shown. |
+| A, WSL package — installed manually by user in admin Windows Terminal (2026-12-11) | ✅ Verified by Claude (read-only): `wsl --version` → WSL 3.0.5.0, kernel 6.18.58.1-1, WSLg 1.0.79, MSRDC 1.2.7391, Direct3D 1.611.1-81528511, DXCore 10.0.26100.1-240331-1435.ge-release, Windows 10.0.26300.10248. Appx `MicrosoftCorporationII.WindowsSubsystemForLinux` 3.0.5.0, publisher CN=Microsoft Corporation. `WSLService` running (Automatic). `wsl --list -v`: no distributions installed ✅. User's installer output not received in chat. |
+| `wsl --status` | Default Version 2. "WSL2 is unable to start since virtualization is not enabled… ensure the 'Virtual Machine Platform' optional component is enabled and virtualization is turned on in firmware. Enable 'Virtual Machine Platform' by running: `wsl.exe --install --no-distribution`." WSL1 also unavailable (optional component off) — not needed. |
+| PostgreSQL check after install | Unchanged: 5432 (PID 6060), 5433 (PID 6020), 5434 (PID 6108); 5435 free |
+| A (next) | `wsl --install --no-distribution` to enable Virtual Machine Platform → **awaiting user approval**; then manual reboot. If WSL2 still won't start after reboot, check CPU virtualization (Intel VT-x) in firmware/BIOS. |
+| Reboot | Not done. Windows also has pending update reboot. |
+| WSL re-verify after reboot (2026-12-11) | ✅ `wsl --version` → WSL 3.0.5.0, kernel 6.18.58.1-1, WSLg 1.0.79, Windows 10.0.26300.10251. `wsl --status` → Default Version 2; the earlier "virtualization not enabled" error is gone (WSL1 still unavailable — not needed). No distributions before B. |
+| B: `wsl --list --online` (2026-12-11) | ✅ `Ubuntu-24.04` ("Ubuntu 24.04 LTS") listed |
+| B: `wsl --install -d Ubuntu-24.04 --no-launch` (2026-12-11) | ✅ Exit 0, "Distribution successfully installed". `--no-launch` used because the first launch asks for the Linux username/password interactively, and the user does that step. No reboot, no admin prompt. |
+| B: verify `wsl --list --verbose` | ✅ `* Ubuntu-24.04  Stopped  2`, so **WSL version 2** and the default distro. State is Stopped because it has not been launched yet; it will show Running after the user's first launch. `wsl --status` → Default Distribution: Ubuntu-24.04 |
+| Checks after B | PostgreSQL still listening: 5432 (PID 5152), 5433 (PID 6832), 5434 (PID 7240) — new PIDs are from the reboot, not this step; 5435 free. `.wslconfig` unchanged (memory=6GB, processors=8, last written 12:47). No Docker/PostgreSQL installed; no project config changed. |
+| B (user, next) | Run `wsl -d Ubuntu-24.04` and create the Linux username/password, then `wsl -l -v` should show Running, 2 |
+| D (revised): tool choice | User selected **Docker Desktop with the WSL2 backend** in place of Docker Engine inside Ubuntu (AD-06 revised). Read-only pre-install check (2026-12-11): compatible, no conflicting Docker/Rancher/Podman, Virtual Machine Platform enabled, hypervisor running, 5435 free. Licence flagged: Docker Desktop is proprietary (free only for personal/education/non-commercial OSS/small business < 250 staff and < $10M revenue). The user has not stated in chat whether the organisation qualifies. |
+| D: Docker Desktop install (user, 2026-12-11 ~17:38) | ✅ User installed it and ran `docker run hello-world` successfully. Claude verified (read-only): **Docker Desktop 4.102.0, per-user install** in `C:\Users\user\AppData\Local\Programs\DockerDesktop` (HKCU uninstall entry; no `docker-users` group, no services). Docker client and server 29.10.1, linux/amd64. Context `desktop-linux` (active). Licence terms accepted in the app (`LicenseTermsVersion 2`). AutoStart = false. User PATH has `…\DockerDesktop\resources\bin` (Claude's shell predates it, so `docker` needed the full path). |
+| D: resource inspection (read-only, 2026-12-11) | ⚠️ **Backend is Docker VMM, not WSL2.** `settings-store.json` and `install-settings.json` → `EngineTypeWindows: "docker-vmm"`; install log: feature flag `DockerVMMv2ByDefault: True` → "Selected backend mode: docker-vmm". `wsl -l -v --all` shows only Ubuntu-24.04, with no `docker-desktop` distro. **`docker info`: MemTotal 2,053,890,048 B = 1.913 GiB, NCPU 22**, kernel 7.0.14-linuxkit, overlayfs, cgroup v2. So `.wslconfig` (6 GB / 8 CPUs) does **not** apply to Docker; Docker VMM memory is set in Docker Desktop settings. Disk image `%LOCALAPPDATA%\Docker\vm-data\DockerDesktop.raw` has a logical size of about 354 GiB (sparse; real usage is far smaller). Containers: 1 (exited hello-world). Images: hello-world. Volumes: 0. Host RAM free 17.3 / 31.4 GB; C: 218.3 GB free. `.wslconfig` unchanged. PostgreSQL 5432 (5152), 5433 (6832), 5434 (7240) untouched; **5435 free and reserved**. |
+| D: backend decision | User decided: **Docker Desktop with the WSL 2 based engine**. The user switched it in the Docker Desktop GUI; Claude made no change. |
+| D: verify WSL 2 backend (read-only, 2026-12-11) | ✅ `settings-store.json` → `EngineTypeWindows: "wsl2"` (`install-settings.json` still records the installer's original `docker-vmm`; the saved setting overrides it). No admin policy locks the setting. `wsl -l -v --all`: `Ubuntu-24.04` Stopped, **WSL 2** (default) · `docker-desktop` Running, **WSL 2**. `docker info`: **NCPU 8, MemTotal 6,215,585,792 B ≈ 5.79 GiB**, kernel 6.18.58.1-microsoft-standard-WSL2. This matches `.wslconfig` (memory=6GB, processors=8; unchanged). With the WSL 2 engine, limits come only from `.wslconfig` and are shared with Ubuntu-24.04; Docker's Resources sliders do not apply. WSL 2 engine: 0 containers, 0 images, 0 volumes. |
+| D: old Docker VMM disk | Kept, **not deleted**: `%LOCALAPPDATA%\Docker\vm-data\DockerDesktop.raw` (sparse; logical ≈ 354 GiB) holds only the earlier hello-world image and container. It is separate from the WSL 2 engine's disk (`%LOCALAPPDATA%\Docker\wsl`); per Docker docs, images, containers and volumes do not move between VMMs. Deleting it needs separate approval. |
+| D: ports | PostgreSQL 5432 (PID 5152), 5433 (6832), 5434 (7240) untouched. **5435 free, reserved** for the project's isolated PostgreSQL + pgvector. |
+| D: licence | **W-4 unresolved — NOT cleared** (§7). |
+| E: Compose setup (2026-12-11) | ✅ **Written, not started.** `docker-compose.yml`: `pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206…` (tag and digest from Docker Hub, 2026-12-11; 1.0.0 skipped because it was 3 days old), ports `127.0.0.1:5435:5432` only, named volume `docintel_pgdata`, `pg_isready` healthcheck, `restart: unless-stopped`, credentials from `.env`, `shm_size 1g`, tuned for ≈5.8 GiB (shared_buffers 1GB, maintenance_work_mem 1GB). Static check (YAML parse) ✅. `.env` created with a random password (never printed; git-ignored ✅). |
+| E: start + verify | ⛔ **BLOCKED by W-4**: the user answered "No / not sure yet" to licence eligibility, so Docker was **not used** for the project. No image pulled; no container, volume or database created. |
+| F | Not started (depends on E) |
+
+### Batch B2 — Schema, ingestion, job queue, bulk ingestion (2026-12-11) — code complete, DB verification BLOCKED
+Baseline before changes: branch `main` @ `bee7375`; Docker engine WSL 2 (8 CPUs, 5.79 GiB), Compose v5.8.1, 0 containers, images or volumes; 5435 free; B1 tests 26/26.
+
+| Area | What was built (details in docs/) |
+|---|---|
+| Schema (migrations 0001, 0002) | `documents` (sha256 UNIQUE, statuses, OCR status, JSONB metadata, error fields), `document_sources` (provenance per path), `pages`, `chunks` (stable `chunk_key`, composite FK so a chunk can't point at another document's page, generated `tsvector` + GIN), `embeddings` (`vector(384)`, `is_real`), `ingestion_jobs` (attempts, max_attempts, available_at, lease, error_history, one-active-job partial UNIQUE). HNSW cosine index (m=16, ef_construction=64). Migrations are checksummed, reversible, and run under an advisory lock. |
+| Ingestion | discover (recursive, lazy) → validate → SHA-256 → dedupe → store original → register (batched `unnest` + `ON CONFLICT`) → job → extract (pypdfium2) → pages → chunks (B1, never cross pages) → local embeddings (batches of 256) → completed. Invalid files are registered as `failed` with an `error_code`, not dropped. |
+| Queue + workers | `FOR UPDATE SKIP LOCKED` claim; lease (30 min) with fencing on every write; exponential backoff (30 s × 2^n, ±20 %, max 1 h); 3 attempts; permanent failure for bad PDFs; lease-expiry recovery; graceful Ctrl+C (unstarted jobs released); profiles performance 2×8 / light 1×8; JSON logs; progress every 15 s. |
+| Bulk | `python -m docintel ingest DIR [--limit N] [--profile light]`: bounded batches, resume without re-hashing (path + size + mtime), counts for registered / duplicates / already_known / invalid / unreadable. |
+| Config + security | Central `Settings`. Refuses ports 5432–5434 and non-loopback hosts (local_only). Password required from `.env` (no hard-coded default). Model loaded offline (`local_files_only`, `HF_HUB_OFFLINE`). Parameterised SQL only. Explicit transactions. |
+| B1 changes | `PDFValidationError.code` (encrypted / corrupt / empty / too_large / not_pdf / not_found / no_pages); embedder `local_files_only` and a `create_embedder` factory (fake/real, dimension check). Existing behaviour and tests unchanged. |
+| Docs | README.md, docs/ARCHITECTURE.md, docs/DATABASE.md (start/stop, migrations, schema, backup/restore), docs/INGESTION.md |
+
+**Verified offline:** unit tests; local model loads with no network; `Settings` pickles for spawned workers; Compose YAML static check.
+**Not verified:** every SQL statement, migration, constraint, queue behaviour and the multi-process run against a real PostgreSQL. The 48 integration tests are written but are SKIPPED as BLOCKED.
+
+### B2 pre-integration audit (2026-12-11) — offline only, Docker NOT started
+Two passes: Claude's own review, then an independent reviewer agent given only the code and the requirements. Every reviewer finding was checked against the code before any fix.
+
+| # | Sev. | Finding | Fix | Regression test |
+|---|---|---|---|---|
+| R1 | **High** | Integration fixtures could wipe the APP database: with `DOCINTEL_DATABASE_URL` set, `dsn()` ignored `db_name`, so `migrate_down(0)` + TRUNCATE would hit the real DB | Fixtures skip (BLOCKED) when the URL is set; `assert_is_test_database()` checks `current_database()` before any destructive step; `effective_db_name()` | offline ✅ |
+| F1 | High | `storage_path` was relative to the working directory, so originals were unusable from another folder after the source was deleted | Store root, `data_dir` and `model_cache_dir` resolved to absolute paths; worker also checks the configured store | offline ✅ + DB ⛔ |
+| R2 | Med | URL query params (`?host=`/`?port=`) or multi-host URLs bypassed the 5432–5434 and local-only guard | Parsed with libpq (`conninfo_to_dict`); every host, hostaddr and port checked; multi-host and socket refused; password never echoed | offline ✅ (6 cases) |
+| F2 | Med | The source file was accepted on size only, so same-size changed bytes could be ingested under the old SHA | SHA-256 verified before extraction | DB ⛔ |
+| R6/F3 | Med | `reprocess` vs worker: lost reset (stale snapshot) and jobs↔documents deadlock | `reprocess` locks job rows first (same order as the worker); worker locks the doc row while reading state and refuses to complete if extraction was reset (`ExtractionReset`, retried) | DB ⛔ ×3 |
+| R5 | Med | Changed file at the same path: old document lost its provenance and looked current | `document_sources` keeps history (`superseded_at`, unique per path+document, one current per path) | DB ⛔ ×2 |
+| R3 | Med | Pre-1970 mtime (Windows `OSError`) or an undecodable filename aborted the whole run | `mtime_utc()`; per-file isolation | offline ✅ |
+| R4 | Med | Unreadable files were only counted, not logged | Always logged | offline ✅ |
+| F4/R7 | Med | A DB outage killed workers (claim loop, `run_one`, release) | Reconnect with backoff (~10 min); lost connection mid-job → lease; deadlock → normal retry (not a lost connection) | offline ✅ ×5 |
+| F9 | Med | No page limit per document | `DOCINTEL_MAX_PAGES` = 5000 (`too_many_pages`) | offline ✅ |
+| R8 | Low/med | Progress ran `count(*)` on the embeddings table every 15 s | Uses `documents` (≤10k rows) | — (performance) |
+| R9 | Low | `retry-failed` revived failures that a later success superseded; ignored ids were silent | Newest job per document only; ignored ids reported | DB ⛔ |
+| R11 | Low | No force-quit; waits not interruptible on Windows | 2nd Ctrl+C exits (130); sliced waits | offline ✅ |
+| R14 | Low | `reprocess --sha256`: bpchar/text mismatch (no index use), case-sensitive | `::bpchar[]`, input lower-cased; unknown ids reported | DB ⛔ |
+| R15 | Low | `real_embedder` test fixture could download the model | `local_files_only=True` | (existing model tests) |
+| R16 | Low | Two concurrent registrations could deadlock | Rows written in sorted order | — (needs concurrent DB) |
+| R17 | Low | Paths > ~2.7 KB would exceed the btree limit | Unique index on `md5(path)` | DB ⛔ |
+| F5–F8, F10, F11 | Low | Requeued doc left `processing`; same path twice in a batch; touched file counted as duplicate; vectors at 8 digits (now exact float32); `migrate status` had side effects | Fixed | offline ✅ / DB ⛔ |
+
+**Checked, not bugs:**
+- R18, duplicate chunk spans: a property test over 20 random configs found none.
+- psycopg typing of params, arrays and `make_interval`: confirmed by the reviewer against the installed adapters.
+- Multi-statement migrations: use the simple protocol (confirmed in psycopg source).
+- pypdfium2 text decoding: uses `errors="ignore"`.
+- Logging `extra=` keys: none collide.
+- Lease fencing: every write is fenced.
+
+**Documented, not fixed (low):**
+- R10: completion is checked per model name; 0-chunk OCR documents show `completed`.
+- R12: workers still running after the 30 s join on the error path.
+- R13: CWD-relative `.env` and paths.
+- R19: 0002 uses `CREATE INDEX`, not `CONCURRENTLY`.
+
+**Schema note:** migration 0001 was edited in place (`document_sources`). This is safe only because it has never been applied to any database. From the first `migrate up` on, the checksum guard forbids such edits.
+
+### B2 final pre-integration validation (2026-12-11) — offline, Docker NOT started
+| Check | Result |
+|---|---|
+| `compileall src tests` | OK |
+| `pip check` | No broken requirements |
+| `pytest -rs` | **102 passed, 61 skipped (all BLOCKED integration), 0 failed** |
+| Static checks | No linter installed (none added: no new dependencies). A stdlib AST unused-import scan found 1 unused import in `tests/test_review_regressions.py`, now removed |
+| `git diff --check` | No whitespace errors (only Git's LF→CRLF notices); untracked files: no trailing whitespace |
+| Migrations | Order 0001 → 0002, both reversible. Down order respects FKs. Up files contain no destructive statements (only `ON DELETE CASCADE` FK clauses). Downs drop only their own objects, without `CASCADE`, and keep `vector` and `schema_migrations`. Checksums are on newline-normalised text: 0001 `97e30cf0bda86645…`, 0002 `dba01fc67b271f2e…`. PG17: `gen_random_uuid`, stored generated columns (`md5`, `to_tsvector('english', …)`), `EXECUTE FUNCTION`. pgvector 0.8.7: `vector(384)`, `hnsw` + `vector_cosine_ops`. Dimension 384 is consistent across schema, config and model. 0001 is documented as immutable after first application (docs/DATABASE.md). |
+| Test isolation (code inspection) | All integration connections derive from `_test_database`, which runs only if: no `DOCINTEL_DATABASE_URL` → port 5435 → `dsn()` refuses 5432–5434 and non-loopback → `effective_db_name() == <db>_test` → server `current_database()` check before `migrate_down` and before every `TRUNCATE`. Unsafe or missing config fails closed: BLOCKED skip, or an error before any connection. Destructive steps cannot reach the application DB. |
+| Runbook | **docs/RUNBOOK_INTEGRATION.md**: exact PowerShell from the project root; health wait; binding and PID checks; migrate/check; SQL verification; 61-test run; full regression; persistence; safe shutdown; failure handling |
+| Real-PDF plan | In the runbook. **Gap:** the B1 arXiv copy no longer exists on this machine (it was in a temporary folder), and its version and SHA-256 were never recorded. The plan pins v7, records the hash, and needs **approval to download** (public paper). Pass criteria are B1's values: 15 pages, ≈52 chunks, 384-d real vectors, top hit p.5 ("attention heads") and p.8 ("BLEU En-De"). |
+
+**Remaining blockers:**
+1. W-4 Docker Desktop licence.
+2. Approval to re-download the public arXiv PDF.
+
+No application logic was changed in this step.
+
+### Route C — standalone Docker Engine in WSL Ubuntu-24.04 (2026-12-11)
+**Decision:** the user chose route C after the official licence review. Docker Desktop's free tier was not confirmed for a mentor-assigned internship: "Developer Use" excludes use "in connection with … engagement by a company, organization, or institution … whether paid or unpaid", and the organisation's size and revenue are unknown. Docker Engine is Apache-2.0.
+
+| Step | Result |
+|---|---|
+| Preflight (read-only) | Ubuntu 24.04.5 LTS (noble, amd64), kernel 6.18.58.1-microsoft-standard-WSL2, **systemd running** (`/etc/wsl.conf` `systemd=true`). No Docker of any kind in Ubuntu. **No Linux user account yet** (first-run setup pending; not needed: Engine runs as root). Docker Desktop: app was running with its engine stopped, and no WSL-integration key in settings, so integration probably defaults to Ubuntu. Ports: 5432/5433/5434 = PIDs 5152/6832/7240, 5435 free on Windows and WSL. `.env` (1,921 bytes) and `docker-compose.yml` intact. |
+| Docker Desktop closed | The user's tray "Quit" did not take effect; **with the user's approval** Claude closed the app processes (graceful close, then stop). Settings, VM, disks, images and volumes untouched: `settings-store.json` last written 19:41 (before this task) with unchanged content; `DockerDesktop.raw` 18:06; `Docker\wsl\*.vhdx` 18:12; `docker-desktop` distro stayed Stopped. |
+| Install (official apt repo) | Docker GPG key fingerprint `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` **verified** before use. Source `https://download.docker.com/linux/ubuntu noble stable` (deb822, signed-by keyring). Installed: **docker-ce 5:29.10.2-1~ubuntu.24.04~noble, docker-ce-cli 29.10.2, containerd.io 2.4.3-1, docker-compose-plugin 5.8.1-1** (all Apache-2.0). `docker` + `containerd` services **enabled and active**. No buildx, no images pulled, `hello-world` not run (it would pull an image). |
+| Verification | Server `OperatingSystem=Ubuntu 24.04.5 LTS` (not "Docker Desktop"), engine/API 29.10.2/1.57, overlayfs, systemd cgroup v2, 8 CPUs / 5.79 GiB (from `.wslconfig`). CLI `/usr/bin/docker` from `docker-ce-cli`. Socket `/var/run/docker.sock` served by `dockerd -H fd://`. No `/mnt/wsl/docker-desktop`. 0 images, 0 containers, 0 volumes. `docker compose config --quiet` on the project: OK. |
+| Connectivity (no container) | A temporary 25 s Python listener on WSL `127.0.0.1:5435` was **reachable from Windows** at `http://127.0.0.1:5435` and `http://localhost:5435` (HTTP 200, via `wslrelay` bound to Windows 127.0.0.1 only). `[::1]` is not forwarded, so the app uses 127.0.0.1. A first attempt failed (relay start-up timing). After the probe, 5435 was free again on both sides; 5432–5434 unchanged. |
+| WSL idle stop | Ubuntu stopped by itself after ≤45 s idle, which stops `dockerd` and would stop the DB. `.wslconfig` was not changed. The runbook keeps a hidden `wsl … sleep infinity` session open while the DB is in use, and stops PostgreSQL cleanly before releasing it. |
+| Docs | RUNBOOK, DATABASE.md and README now use the `dk` helper (`wsl -d Ubuntu-24.04 -u root --cd <project> -- docker …`). **Never the Windows `docker.exe`**, which is Docker Desktop's CLI. |
+
+### First database run — E + B2 verified (2026-12-11)
+Runtime: standalone Docker Engine 29.10.2 in WSL Ubuntu-24.04 via the `dk` helper. Docker Desktop stayed closed (0 processes throughout). Steps followed docs/RUNBOOK_INTEGRATION.md.
+
+| Step | Result |
+|---|---|
+| 0. Baseline | No `DOCINTEL_DATABASE_URL` (environment or `.env`). Engine identity `Ubuntu 24.04.5 LTS | 29.10.2`. 0 images, containers and volumes. Ports 5432/5433/5434 = PIDs 5152/6832/7240, 5435 free. Offline suite 102 passed. Keep-alive WSL session started. |
+| 1. Start | `compose config` OK. Image `pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206…` pulled (digest matches the pin). Network `docintel_default`; volume **`docintel_pgdata` created (new)**; container `docintel-db` **healthy**. **Binding: only `127.0.0.1:5435`**: PortBindings `{"5432/tcp":[{"HostIp":"127.0.0.1","HostPort":"5435"}]}`, WSL `docker-proxy` on 127.0.0.1:5435, Windows `wslrelay` on 127.0.0.1:5435. Ports 5432–5434 unchanged. No conflicts. |
+| 2. Migrate | `migrate up` → applied [1, 2]; second run → []. `check` → ok (PostgreSQL **17.12**, pgvector **0.8.7**, `vector(384)`, checksums OK). Verification SQL: checksums `97e30cf0bda86645` / `dba01fc67b271f2e` (as documented), all 25 indexes present, settings shared_buffers 1 GB / maintenance_work_mem 1 GB / work_mem 32 MB / max_connections 50. **0001 and 0002 are now immutable.** |
+| 3. Integration | **First attempt hung** in `test_two_worker_processes_drain_the_queue`: all 10 jobs succeeded, then the parent blocked forever in `shared_stop.set()` (faulthandler stack: `multiprocessing/synchronize.py` `notify`). **Bug B2-R20 (high):** each worker's thread was blocked in `multiprocessing.Event.wait()`; when a worker exits during that wait it stays counted as a sleeper, and `Event.set()` waits for it forever. **Every `docintel ingest` run would have hung at the end.** Fix: workers poll `is_set()` (`worker.watch_shared_stop`). Regression `tests/test_worker_stop_regression.py` (2 tests, offline, real spawned processes); control experiment: the old pattern blocks `set()` (True), the fix does not. Rerun: **61 passed, 0 failed, 0 skipped (13.2 s)**. Log: `data/integration_run.log`. |
+| 4. Full regression | **165 passed, 0 failed, 0 skipped (16.3 s)** = 104 offline + 61 integration. `compileall` OK. Log: `data/full_regression.log`. |
+| Isolation | The application DB `docintel` has the schema (7 tables) and **0 rows**; all test writes went to `docintel_test`. Databases: docintel, docintel_test, postgres. One volume. Nothing deleted or recreated. |
+| Shutdown | `dk compose stop` → `docintel-db` **Exited (0)** (clean). Keep-alive released. 5435 free again; 5432–5434 unchanged. |
+| Runbook fixes | PowerShell does not forward piped stdin through `wsl.exe` to `docker exec` (psql received nothing, silently), so SQL now lives in `docs/sql/verify_db.sql` and `docs/sql/real_pdf_check.sql`, run with `dksql` (redirect inside Ubuntu). Expected totals updated (165). Integration command adds `-o faulthandler_timeout=120`. |
+
+### Real-PDF test — arXiv 1706.03762v7 (2026-12-11) — ACTUAL RESULTS
+| Item | Value |
+|---|---|
+| Source | `https://arxiv.org/pdf/1706.03762v7` ("Attention Is All You Need", v7). HTTP 200, `application/pdf` |
+| File | `data/inbox/arxiv/1706.03762v7.pdf` (git-ignored), **2,215,244 bytes** |
+| SHA-256 | **`bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697`** (PowerShell `Get-FileHash` = Python `sha256_file` = `documents.sha256`) |
+| Pre-ingest validation | `%PDF-1.5` header; `validate_pdf` OK; opens unencrypted; 15 pages; 0 OCR-flagged; 39,588 chars (same as B1, so B1 very likely used v7); producer pdfTeX-1.40.25 |
+| Runtime | Standalone Docker Engine 29.10.2 (Ubuntu WSL) only. Docker Desktop 0 processes throughout. Existing container restarted on the existing volume; healthy; bound only to `127.0.0.1:5435`; `check` ok. Ports 5432–5434 unchanged |
+| Ingestion | `python -m docintel ingest data\inbox\arxiv --profile light` (1 process × 8 threads, `fastembed`, local-only). Registered 1, jobs 1, succeeded 1 (attempt 1), worker exit 0. Wall 7.9 s, including ~2 s model load. Extract 0.166 s; **embed 52 chunks in 3.70 s (≈14.0 chunks/s)**; job total 4.03 s |
+| Rows | documents 1 (`completed`, extraction `completed`, OCR `not_needed`); **pages 15**; **chunks 52** (52 distinct `chunk_key`s, index 0–51, 1–6 per page, 246–999 chars); **embeddings 52, all `is_real`**, model `BAAI/bge-small-en-v1.5`, **dims 384–384**, L2 norm 1.00000; `chunks_crossing_pages` = **0**; 1 current source path; original stored at `data\originals\bd\bdfaa68d….pdf` (absolute path, same size) |
+| Retrieval "attention heads" | #1 **page 5**, chunk 17, cosine distance 0.2638: "3.2.3 Applications of Attention … The Transformer uses multi-head attention in three different ways". #2 p.5 ch16 (0.2876, multi-head mechanics); #3 p.3 ch12 (0.2887); #4 p.13 ch49 (0.2934, attention visualisations); #5 p.4 ch13 (0.3083, Figure 2 multi-head) |
+| Retrieval "BLEU English-to-German" | #1 **page 8**, chunk 30, cosine distance 0.2758: contains "6.1 Machine Translation — On the WMT 2014 English-to-German translation task … new state-of-the-art BLEU score of 28.4". #2 p.8 ch29 (0.3276, Table 2 BLEU); #3 p.1 ch1 (0.3367, abstract); #4 p.8 ch31 (0.3491); #5 p.9 ch33 (0.3715, Table 3) |
+| Agreement with B1 | Pages and chunks (15/52) and top pages (5/8) match B1. They were measured, not forced |
+| Idempotency | Re-running the same ingest: `already_known` 1, registered 0, jobs 0, 0 chunks embedded; row counts unchanged (1/15/52/52, jobs 1, sources 1) |
+| Regression after ingest | Full suite **165 passed, 0 failed, 0 skipped** (14.1 s); real-model tests 4/4. The application DB was untouched by the tests (still 1/52/52) |
+| Shutdown | `dk compose stop` → Exited (0); volume `docintel_pgdata` preserved (74 MB, includes `docintel_test`); keep-alive released; 5435 free |
+| Bugs found | **None** in ingestion or retrieval. Two non-bugs, both mine: PowerShell 5.1's `2>` wraps native stderr lines (runbook now says to capture via cmd or Bash), and an ad-hoc norm query with the wrong operator (redone with `vector_norm`) |
+| Logs (git-ignored) | `data/real_pdf_ingest.json`, `data/real_pdf_ingest.log`, `data/real_pdf_reingest.log`, `data/post_ingest_regression.log` |
+
+### Persistence and recovery (step F) — 2026-12-12 — ACTUAL RESULTS
+Method: a read-only fingerprint (`docs/sql/persistence_snapshot.sql` plus a volume/container/hash script) taken three times and diffed. Saved to `data/persistence_{1_baseline,2_recreated,3_wsl_restart}.txt` (git-ignored). Standalone Engine only; Docker Desktop had 0 processes throughout.
+
+| Check | Baseline | After container recreation | After full `wsl --shutdown` |
+|---|---|---|---|
+| Container | `33bfa8c27a54` (created 2026-12-11 15:05Z) | **new** `a58c97584be2` (`docker rm` of the container only, then `compose up -d`) | same `a58c97584be2`, restarted |
+| Health | healthy | healthy | healthy (Ubuntu rebooted 18:54:17Z; `docker`/`containerd` auto-started by systemd) |
+| Volume | `docintel_pgdata`, created 2026-12-11T15:05:23Z, 75,868,255 B | same name and creation time, 75,835,487 B | same, 75,835,487 B |
+| Cluster `system_identifier` | 7718062775833411623 | identical | identical |
+| documents / pages / chunks / embeddings | 1 / 15 / 52 / 52 | identical | identical |
+| jobs / sources | 1 / 1 | identical | identical |
+| pages / chunks / embeddings md5 | `dbde5fe8…` / `c174c391…` / `e0a87912…` | identical | identical |
+| Document SHA-256 (DB, inbox, stored copy, Windows `Get-FileHash`) | `bdfaa68d…df697` ×4 | identical | identical |
+| Migrations / HNSW index valid / dims | 1:97e30cf0…, 2:dba01fc6… / true / 384–384 | identical | identical |
+| `server_started` | 18:52:49Z | 18:53:19Z (restart proven) | 18:54:26Z (restart proven) |
+| Binding | `{"5432/tcp":[{"HostIp":"127.0.0.1","HostPort":"5435"}]}` | identical | identical |
+
+- Diffs of all data lines: **baseline = recreated = WSL-restart (IDENTICAL)**.
+- The 32 KB volume-size change is PostgreSQL housekeeping files around a clean shutdown; table data is proven unchanged by the checksums.
+- Post-restart functional check: the query plan uses `embeddings_hnsw_cosine_idx`, and "BLEU English-to-German" still returns page 8, chunk 30.
+- Ports: 5432/5433/5434 = PIDs 5152/6832/7240 at every step; 5435 bound to 127.0.0.1 only (WSL `docker-proxy` and Windows `wslrelay`), free after shutdown.
+- `docker compose down -v` was never used; the volume was never deleted or recreated.
+- End state: `docintel-db` Exited (0), volume preserved, keep-alive released.
+- **No defects found. No code changes.**
+
+**Resuming after a reboot:** open a terminal in `C:\Users\user\Desktop\doc-intelligence-rag`, run `claude --continue`, and point Claude at this file. Next steps in order: verify WSL (`wsl --version`, `wsl --status`) → B: `wsl --install -d Ubuntu-24.04` (you create the Linux username/password) → D: Docker Engine inside Ubuntu via `wsl -u root` → E: `docker-compose.yml` + git-ignored `.env` (inspect before start; pinned pgvector image; bind `127.0.0.1:5435`) → F: connectivity, `CREATE EXTENSION vector`, persistence across `docker compose down/up` and `wsl --shutdown`. Never touch PostgreSQL on 5432–5434. Do not start B2 until B0 is verified.
+
 ## 4. Environment Findings (Task 0.1)
 
 | Item | Value | Impact |
@@ -52,7 +234,7 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 | B0 pre-check (2026-12-11) | Win 11 Home build 26300; hypervisor present; 5435 free; **Windows already has a pending update reboot** | WSL reboot will also apply pending updates |
 | Disk | C: ~226 GB free, D: ~597 GB free | Fine |
 | Python / git / Node | 3.12.10 / 2.56.0 / v24.21.0 | |
-| WSL / Docker | **Not installed** | Blocks B2+ (pgvector) |
+| WSL / Docker | WSL 3.0.5 + Ubuntu 24.04 (WSL 2) ✅; **Docker Desktop 4.102.0** ✅ (engine 29.10.1) installed 2026-12-11; **backend WSL 2, ≈5.79 GiB / 8 CPUs** (from `.wslconfig`) | Enough for pgvector at 10k PDFs (estimate); limits shared with Ubuntu-24.04 |
 | Tesseract | Not installed | Blocks B4 |
 | MSVC build tools | Not installed | Wheel-only packages locally |
 | Windows long paths | Disabled | Keep paths short |
@@ -72,7 +254,7 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 | AD-03 | Pipeline steps are plain functions taking `document_id`; workers only call them | Active |
 | AD-04 | Async ingestion: upload returns `202` + `job_id` | Active |
 | AD-05 | ~~Redis + Celery + object storage after Phase 1~~ → **removed from MVP** | **Revised** — replaced by AD-20, AD-23 |
-| AD-06 | ~~Docker for Postgres, Redis, storage and Linux workers~~ → **Docker Engine in WSL2 only for PostgreSQL + pgvector**; app and workers run on Windows | **Revised** |
+| AD-06 | ~~Docker for Postgres, Redis, storage and Linux workers~~ → ~~Docker Desktop (WSL2 backend)~~ → **standalone Docker Engine 29.10.2 in WSL Ubuntu-24.04, only for PostgreSQL + pgvector**; app and workers run on Windows. Docker Desktop stays installed but unused (W-4 route C) | **Revised 2026-12-11** |
 | AD-07 | Own PostgreSQL + pgvector on 5435; existing services untouched | Active |
 | AD-08 | All settings via environment variables (`DOCINTEL_*`) | Active, implemented |
 | AD-09 | Zero-cost, local only; no paid providers | Active |
@@ -92,7 +274,15 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 | AD-23 | Original PDFs stored on local disk under their SHA-256, behind a storage interface | **New** (approved) |
 | AD-24 | bge query prefix ("Represent this sentence for searching relevant passages: ") added to **queries only**, configurable | **New** (per model card; fastembed doesn't add it) |
 | AD-25 | Testing: 20–50 real public PDFs for function/quality (real embeddings); 10,000 synthetic PDFs for capacity | **New** (approved) |
-| AD-26 | Plain SQL schema + psycopg 3 (no ORM / Alembic) for the MVP | **New** (approved with plan) |
+| AD-26 | Plain SQL schema + psycopg 3 (no ORM / Alembic) for the MVP | **New** (approved with plan) — implemented with own checksummed migration runner |
+| AD-27 | Image `pgvector/pgvector:0.8.7-pg17-trixie`, pinned by digest (mature 0.8 line; 1.0.0 released 3 days earlier, skipped) | **New** (B2) |
+| AD-28 | HNSW (cosine) instead of IVFFlat: no training step, works from an empty table with incremental inserts; bge vectors are cosine-trained | **New** (B2) |
+| AD-29 | SHA-256 = document identity; duplicates recorded in `document_sources` (provenance), never processed twice | **New** (B2) |
+| AD-30 | Job leases + fencing (owner check on every write), not long-held row locks; permanent failure for invalid PDFs, retry with backoff for everything else | **New** (B2) |
+| AD-31 | Two commit stages per document (extraction, embedding batches): partial work is kept and resumed, vectors never recomputed on retry | **New** (B2) |
+| AD-32 | One DB connection per process (no pool library; ≤ 3 processes). `psycopg_pool` deferred to the B3 API | **New** (B2) — avoids an unapproved dependency |
+| AD-33 | No `pgvector` Python package: vectors are sent as text literals with a `::vector` cast | **New** (B2) — avoids a new dependency |
+| AD-34 | Integration tests use a separate `docintel_test` database and skip as BLOCKED, never pass, when the DB is unreachable | **New** (B2) |
 
 ## 6. Dependencies
 
@@ -129,7 +319,7 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | W-1 | PyMuPDF is AGPL-3.0 | **Resolved** — not used (AD-21) |
 | W-2 | MinIO community edition changes | **Not applicable** — MinIO removed (AD-23) |
 | W-3 | Eval libraries default to paid OpenAI judges; Unstructured sells hosted API | Still relevant: own evaluation script, local only |
-| W-4 | Docker Desktop paid for larger companies | Active — use Docker Engine in WSL2 |
+| W-4 | Docker Desktop paid for larger companies (≥ 250 staff or ≥ $10M revenue); its free personal tier excludes use for an employer or organisation, paid or unpaid | **Avoided (route C, 2026-12-11)** — Docker Desktop is no longer used for this project; the DB runs on the standalone Docker Engine (Apache-2.0) in WSL Ubuntu. Eligibility for Docker Desktop's free tier was **never confirmed and is NOT claimed**; if Docker Desktop is used again for this work, W-4 reopens |
 | W-5 | Quantized model conversion `Qdrant/bge-small-en-v1.5-onnx-Q` has no licence file; original BAAI model is MIT | **Resolved 2026-12-11** — Hugging Face model card and tags declare `license: mit` (same as BAAI original); repo commit `aa8f8b06…` = our downloaded snapshot |
 | W-6 | psycopg 3 is LGPL-3.0 | **Checked** — fine for unmodified library use; include LGPL notice if the software is ever distributed |
 
@@ -149,6 +339,18 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | `tests/conftest.py`, `tests/test_*.py` (5 files) | Created (B1) | 26 tests; test PDFs generated on the fly |
 | `pyproject.toml` | Modified (B0 prep) | Added pinned `psycopg[binary]==3.3.10` |
 | `C:\Users\user\.wslconfig` | Created (B0 prep, outside project, approved) | WSL2 limits: memory=6GB, processors=8. Delete to restore defaults |
+| `docker-compose.yml`, `docker/postgres/initdb/01-extensions.sql` | Created (E) | Isolated PostgreSQL + pgvector on 127.0.0.1:5435 |
+| `.env` | Created (E, git-ignored) | Random DB password; never committed |
+| `.env.example` | Modified (B2) | DB_* variables, worker/queue settings; placeholder password only |
+| `pyproject.toml` | Modified (B2) | `integration` marker |
+| `src/docintel/config.py` | Rewritten (B2) | DB settings, safety checks, worker profiles, queue settings |
+| `src/docintel/extraction.py`, `embeddings.py` | Modified (B2) | Error codes; offline model loading + factory |
+| `src/docintel/db.py`, `migrate.py`, `storage.py`, `registration.py`, `jobs.py`, `processing.py`, `worker.py`, `cli.py`, `logging_setup.py`, `__main__.py` | Created (B2) | See §3 B2 |
+| `src/docintel/migrations/0001_*`, `0002_*` (.up/.down.sql), `__init__.py` | Created (B2) | Schema |
+| `tests/conftest.py` | Modified (B2) | `pdf_maker` fixture added |
+| `tests/test_config.py`, `tests/test_units_misc.py` | Created (B2) | 31 offline unit tests |
+| `tests/integration/conftest.py`, `test_schema.py`, `test_jobs.py`, `test_ingestion.py`, `test_bulk.py` | Created (B2) | 48 DB integration tests |
+| `README.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/INGESTION.md` | Created (B2) | Documentation |
 
 ## 9. Tests Performed
 
@@ -159,6 +361,27 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 - chunking (10): size limit; offsets map back to page text; overlap; full coverage; never crosses pages; empty page → no chunk; sentence boundaries; deterministic; no-space text terminates; invalid params rejected.
 - embeddings (3): 384-dim float32; meaning test (late-delivery query closer to penalty clause than canteen text); fake embedder deterministic and marked fake.
 - pipeline (1): generated 3-page contract → best match for "penalty for late delivery" is page 2.
+
+### B2 test run (2026-12-11) — actual results
+`pytest`: **57 passed, 48 skipped** (4.9 s). The 57 are B1's 26 (unchanged, all pass) plus 31 new offline unit tests:
+- config (19): ports 5432/5433/5434 refused (also via URL); non-loopback refused in local_only; missing password → clear error; password URL-quoted and hidden; pickling for workers; profiles; invalid settings.
+- misc (12): vector literal (round trip, NaN/inf, matrix); backoff growth/cap/jitter; migration files ordered + reversible; error codes (encrypted, corrupt, not_pdf, empty, not_found, too_large); content-addressed store (idempotent, hash mismatch, no temp leftovers, bad sha); discovery (recursive, sorted, case-insensitive, lazy, single file, missing root).
+
+**BLOCKED, not run (48):** all `tests/integration` (schema 18, jobs 11, ingestion 14, bulk 5). Reason: `OperationalError`, because nothing is listening on 5435 (W-4). They cover schema/constraints/FKs/vector dims/migrations; claim, concurrent claiming, retry, max attempts, failed jobs, lease recovery, fencing; valid/duplicate/corrupt/encrypted/empty/not-PDF/oversized/missing/blank PDFs, partial failure + resume, reprocessing; recursive bulk, batch bounds, resume, and a 2-process worker run.
+
+**After the pre-integration audit (2026-12-11, final):**
+- `compileall src tests`: OK. `pip check`: no broken requirements.
+- `pytest -rs`: **102 passed, 61 skipped**, 0 failed (≈9 s).
+- **All 61 skips are BLOCKED integration tests:** 48 original, 7 audit (`test_audit_regressions_db.py`), 6 review (`test_review_regressions_db.py`).
+- The 102 passed are B1's 26 (unchanged) plus 76 offline unit tests: config 20, misc 12, audit 9, review 35 (including 20 chunker property cases).
+- Two integration tests were updated for **intended** behaviour changes, and both are now stricter:
+  - `test_changed_file_at_same_path_is_registered_again` now expects the source history to be kept;
+  - the F3 reprocess test expects the new `not_found` field.
+
+  No test was removed or weakened.
+
+Extra offline checks: model loads with `HF_HUB_OFFLINE=1` + `local_files_only` (384-d) ✅; Compose file parsed, binding `127.0.0.1:5435:5432`, digest-pinned, named volume, no host networking ✅.
+**Performance:** no new measurements (needs the DB). Throughput figures in the docs are the earlier AC benchmark.
 
 ### Real public PDF — actual result (arXiv 1706.03762, kept outside the project)
 | Metric | Value |
@@ -222,8 +445,8 @@ Extraction (~0.2 s per 15-page PDF) and DB writes are additional but much smalle
 
 ## 11. Pending Work
 
-1. **B0** — WSL2 + Ubuntu, Docker Engine, pgvector container on 5435 (admin + reboot; approval pending).
-2. **B2** — schema (documents, pages, chunks, embeddings, ingestion_jobs) + indexes; ingestion pipeline; job queue + workers + retries; bulk-folder ingest command.
+1. **W-4** — user confirms Docker Desktop licence eligibility (or a paid subscription).
+2. **E/B2 verification** — `docker compose up -d`; `python -m docintel migrate up`; `python -m docintel check`; `pytest -m integration -rs`; fix failures; ingest the arXiv PDF with the real model; record DB results. Then F: persistence across `docker compose down/up` and `wsl --shutdown`.
 3. **B3** — FTS, vector, hybrid (RRF) search, Top-K, pagination; FastAPI endpoints.
 4. **B4** — OCR fallback (Tesseract).
 5. **B5** — collect 20–50 public PDFs; generate 10,000 synthetic PDFs; benchmarks; FTS vs vector vs hybrid comparison.
@@ -239,12 +462,19 @@ Extraction (~0.2 s per 15-page PDF) and DB writes are additional but much smalle
 | Q-6 | **Embedding throughput for 10k** — (a) AC benchmark ✅ done: ceiling 14.8 chunks/s. Remaining options: (b) keep synthetic PDFs short (fewer chunks); (c) faster model, e.g. all-MiniLM-L6-v2 (6 layers, ~2× faster, lower quality); (d) Intel iGPU via OpenVINO (new dependency); (e) real embeddings for real PDFs + a measured subset, fake embeddings for the full 10k capacity run (allowed by AD-10) | Before B5 |
 | Q-7 | ~~Confirm W-5~~ | Closed — MIT verified |
 | Q-8 | ~~Commit B1?~~ | Closed — commit `2564ffa` (16 files, no data/models/secrets) |
+| Q-9 | Revised Step A — Option 1 (`wsl --update`) failed; winget non-elevated failed (needs admin). Next: same winget command elevated — (i) Claude launches it via `Start-Process -Verb RunAs` (admin prompt for winget/App Installer, Microsoft Corporation), or (ii) user runs it in an "Run as administrator" terminal. Then `wsl --version`, `wsl --status`; `wsl --install --no-distribution` needs separate approval | Now |
 
 ## 13. Known Issues
 
 | Issue | Impact | Plan |
 |---|---|---|
-| WSL2 / Docker not installed | Blocks B2+ | B0, with approval |
+| ~~Docker engine memory only 1.913 GiB (Docker VMM backend)~~ | — | **Resolved 2026-12-11:** WSL 2 backend, ≈5.79 GiB / 8 CPUs |
+| Docker Desktop licence eligibility (W-4) unconfirmed | Possible paid-subscription requirement; **blocks starting the DB and all 48 integration tests** | User to confirm with the organisation |
+| B2 SQL never executed against PostgreSQL (audited offline only) | Schema, queue and pipeline may still have bugs no review can find | Run the 61 integration tests as soon as W-4 is resolved |
+| Audit low findings R10, R12, R13, R19 documented, not fixed | See docs/ARCHITECTURE.md limitations | Revisit in B3/B5 |
+| Re-processing recomputes embeddings even if chunks are unchanged | Wasted CPU on explicit `reprocess` | Optional: reuse vectors by `chunk_key` |
+| Single DB role for app and migrations | OK for a loopback-only dev DB | Split roles before any shared deployment |
+| No `token_count` stored | bge truncates at 512 tokens; 1,000-char chunks are normally below that | Add if needed in B5 |
 | Embedding ceiling ~15 chunks/s (measured on AC) | Real-embedding 10k run ≈ 7.5 h at 40 chunks/PDF (projection) | Q-6 |
 | fastembed `parallel=` stalls on Windows | Built-in multiprocessing unusable | Use own worker processes (B2 design) |
 | CPU throttles to ~75% clock with all cores busy | More threads ≠ more speed | Cap embedding at 2 workers × 8 threads |

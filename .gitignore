@@ -4,6 +4,8 @@ data/
 *.PDF
 models/
 benchmarks/results/
+*.dump
+*.log
 
 # --- Secrets ---
 .env

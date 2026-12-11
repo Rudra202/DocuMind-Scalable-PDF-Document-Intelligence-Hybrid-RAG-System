@@ -27,6 +27,12 @@ def make_pdf(path: Path, pages: list[list[str]], title: str = "", author: str = 
 
 
 @pytest.fixture
+def pdf_maker():
+    """make_pdf as a fixture, so tests in sub-folders need not import this conftest."""
+    return make_pdf
+
+
+@pytest.fixture
 def multipage_pdf(tmp_path: Path) -> Path:
     return make_pdf(
         tmp_path / "contract.pdf",
@@ -72,10 +78,12 @@ def empty_file(tmp_path: Path) -> Path:
 
 @pytest.fixture(scope="session")
 def real_embedder():
-    """The real local model, loaded once per test run (downloaded on first use into models/)."""
+    """The real local model, loaded once per test run - from models/ only, never downloaded
+    (no network during tests). On a fresh checkout fetch it once with DOCINTEL_LOCAL_ONLY=false."""
     from docintel.embeddings import FastEmbedEmbedder
 
     return FastEmbedEmbedder(
         cache_dir=PROJECT_ROOT / "models",
         query_prefix="Represent this sentence for searching relevant passages: ",
+        local_files_only=True,
     )
