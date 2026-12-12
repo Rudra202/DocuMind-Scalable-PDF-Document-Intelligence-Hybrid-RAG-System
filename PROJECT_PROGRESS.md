@@ -1,18 +1,21 @@
 # PROJECT_PROGRESS.md — Scalable PDF Extraction & Retrieval System
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-12 (B9)_
 
 ## 1. Current Position
 
 | Item | Value |
 |---|---|
 | Current phase | Implementation (mentor-aligned MVP, 14–24 h deadline) |
-| Last completed | **B0 ✅, B1 ✅, B2 ✅ complete (2026-12-12):** real DB (PostgreSQL 17.12 + pgvector 0.8.7, standalone Docker Engine in WSL), 165/165 tests, real-PDF test, and **persistence F verified** (container recreation + full `wsl --shutdown`: all data identical) |
+| Last completed | **B0–B6 ✅ (2026-12-12; B3–B6 uncommitted on top of `f0be975`).** B4 OCR (Tesseract 5.3.4 in WSL). **B5: 10,000-PDF benchmark complete — 10,000/10,000 completed, 0 failed**, 24,122 pages, 45,830 chunks, 45,830 real embeddings, 50/50 scanned PDFs OCR'd; 2.46 PDFs/s · 11.25 chunks/s on AC; hybrid Recall@1 = MRR@10 = 1.00, p50 28.5 / p95 40.8 ms. B6: docs/BENCHMARK_RESULTS.md + docs updated. Tests **275 passed (default) + 6 benchmark, 0 failed, 0 skipped**. App DB unchanged |
 | Blocker | None. |
-| Next | (1) Commit E + B2 when the user asks. (2) B3 (search + API), only when approved. |
-| Overall completion | ~40% (B2 code complete; database verification outstanding) |
+| B9 (2026-12-12) | **Evaluation + reranker:** qrels v3 = 157 questions (38 v2 unchanged + 119 new, all visually verified; 10 unanswerable). Default hybrid on 147 answerable: R@1 0.585 · R@5 0.816 · R@10 0.891 · MRR 0.687, p50 71 ms. Opt-in local reranker (MiniLM-L-6, Apache-2.0): 0.653 · 0.878 · 0.932 · 0.739 (p=0.04) but p50 1.5–2.1 s, +~1 GB RAM → **not default**. Tests **313 passed** + 6 benchmark. All DBs intact |
+| B8 (2026-12-12) | **Tuning:** batch 16 vs 64 on AC: 894 s vs 995 s, 11.28 vs 10.14 chunks/s, peak worker RAM 1,670 vs 5,095 MB, 0 failures → default 16 (also set in local `.env`, backup kept). Full-text `all_else_coverage` (FTS MRR 0.578 → 0.733, p = 0.013) + quality-based re-OCR (17 garbled scan pages replaced, q35 fixed). Final hybrid R@1 0.632 · R@5 0.895 · R@10 0.974 · MRR@10 0.731 (B7 0.553 / 0.816 / 0.868 / 0.667); synthetic 10k unchanged. Tests **304 passed** + 6 benchmark. App DB and 10k DB unchanged |
+| B7 (2026-12-12) | **Real-world validation:** 26 public PDFs (+duplicate, +2 image-only scan extracts) → 28/28 completed, 0 failed; hybrid Recall@1 0.553 · Recall@5 0.816 · MRR@10 0.667 on 38 hand-judged questions; 2 defects fixed (U+FFFE soft hyphens, embedding memory). Tests **276 passed** + 6 benchmark. App DB and 10k DB unchanged. See docs/REALWORLD_VALIDATION.md |
+| Next | (1) User reviews the B9 report and the proposed commit breakdown; commit only after approval. (2) Second judge / more questions; cheaper reranking (page-level fusion, shorter passages, int8); abstention signal. |
+| Overall completion | MVP scope complete (B0–B6); 100k+ scale and real-document quality are explicitly *not* proven |
 
-Batches: B0 infra (Docker ✅, DB container ⛔ W-4) · **B1 foundation ✅** · **B2 schema + ingestion + job queue (code ✅, DB tests ⛔)** · B3 search + API · B4 OCR · B5 datasets + benchmarks · B6 results write-up.
+Batches: **B0 infra ✅** · **B1 foundation ✅** · **B2 schema + ingestion + job queue ✅** · **B3 search + API ✅** · **B4 OCR ✅** · **B5 10k benchmark ✅** · **B6 results write-up ✅** · **B7 real-world validation ✅** · **B8 tuning ✅** · **B9 evaluation + reranker ✅**.
 
 ## 2. Problem Statement (mentor — primary scope, do not expand)
 
@@ -222,6 +225,94 @@ Method: a read-only fingerprint (`docs/sql/persistence_snapshot.sql` plus a volu
 - End state: `docintel-db` Exited (0), volume preserved, keep-alive released.
 - **No defects found. No code changes.**
 
+### Batch B3 — Hybrid search + FastAPI (2026-12-12) — baseline commit `f0be975`
+| Area | Result |
+|---|---|
+| Dependencies (licences read from package metadata *before* install) | fastapi 0.167.0 (MIT), starlette 1.10.0 (BSD-3), uvicorn 0.56.0 (BSD-3, no extras), psycopg-pool 3.3.4 (LGPL-3.0-only, same as psycopg/W-6), annotated-doc 0.0.7 (MIT), **opentelemetry-api 1.46.1 (Apache-2.0)**: required by FastAPI, API package only (no SDK, no exporter, no network); `serve` also sets `OTEL_SDK_DISABLED=true`. Dev: httpx 0.29.0 (BSD-3, already present). `pip check` clean |
+| `search.py` | Full-text `websearch_to_tsquery('english')` on `chunks.tsv` (GIN), `ts_rank_cd`, all-terms with any-term fallback (sanitised OR). Vector `<=>` on HNSW for the query model only, `hnsw.ef_search ≥ 2×candidates`, `hnsw.iterative_scan = strict_order`. RRF (k=60) with deterministic ties; one metadata query. Eligibility: `status='completed'` and ≥1 current source path (stale/reprocessing docs excluded). Degrades to full-text with a warning if the model is unavailable or no embeddings exist |
+| `api.py` | `GET /health` (ok / degraded / 503 unavailable), `POST /search` + `GET /search`, pydantic validation (extra fields forbidden), psycopg_pool (1–4), embedder loaded at startup and shared under a lock. Errors: 422 validation, 503 DB down or vector model missing, 500 with opaque `ref` (no DSN/SQL/stack in responses) |
+| CLI | `python -m docintel search "…" [--mode] [--top-k] [--json]`, `python -m docintel serve` (refuses non-loopback hosts in local_only) |
+| Config | `DOCINTEL_SEARCH_*`, `DOCINTEL_API_*` with validation (top_k ≤ max ≤ candidates cap; API port cannot be 5432–5435; loopback host) |
+| Offline tests | **161 passed** (104 B1/B2 + 57 new: RRF maths/ties/dedupe, query normalisation, tsquery sanitising, candidates, settings, service orchestration with stubbed SQL, API validation/structure/error mapping with a stub service) |
+| Database tests (`docintel_test`) | **84 passed** (61 B2 + 23 new `test_search_db.py`: full-text right page, any-term fallback, odd/hostile queries never error, GIN and HNSW used, vector exact match, hybrid equals independent RRF recomputation with no duplicates, metadata offsets map to page text, top_k/candidates, stale and reprocessing docs excluded, missing embeddings → full-text, model missing → degraded, empty DB, search never writes, API end-to-end, API 503 on DB down, model-missing startup, real-model hybrid → page 2) |
+| Full suite | **245 passed, 0 failed, 0 skipped/blocked** |
+| Real data (app DB, read-only) | "attention heads" → p.5 (fts#1 + vec#2); "BLEU English-to-German" → p.8 Table 2 and p.8 "WMT 2014 English-to-German … BLEU 28.4" (exact RRF tie, broken deterministically); "label smoothing" → p.8 (fts#1 + vec#1) |
+| Latency (warm API, 50 req/mode, 52 chunks) | fts p50 2.0 / p95 4.0 ms; vector 19.0 / 21.4 ms; hybrid 20.3 / 23.0 ms (server-side). Query embedding ≈14 ms dominates. Cold first request was 1.19 s → fixed by loading the model at startup. Not measured at 10k scale (B5) |
+| App DB integrity | Fingerprint before vs after B3: **identical** (1/15/52/52, page/chunk/embedding md5, doc sha256, migrations, cluster id, volume, PDF hashes). Migrations untouched |
+| Issues found and fixed during B3 | (a) My own test assumed exact-text fake embeddings for a multi-line chunk, but queries are whitespace-normalised; the test now uses a single-line chunk with an explicit assertion (not a code bug). (b) A vacuous RRF tie assertion was replaced with exact tie cases. (c) Cold-start latency (model loaded on the first request) → loaded at startup; tests for degraded startup added |
+| Runtime hygiene | API server ran on 127.0.0.1:8000 only and was stopped afterwards; DB stopped cleanly (Exited 0); volume preserved; 5432–5434 unchanged; Docker Desktop 0 processes |
+
+### Batch B4 — OCR fallback (Tesseract) — uncommitted
+| Area | Result |
+|---|---|
+| Engine | Tesseract **5.3.4** from Ubuntu-24.04 (`apt-get install tesseract-ocr`, Apache-2.0) via `wsl.exe … tesseract`, or a native `tesseract` on PATH / `DOCINTEL_OCR_COMMAND`. PNG on stdin, text on stdout; nothing leaves the machine |
+| `ocr.py` + `processing.py` | Only pages with < `DOCINTEL_OCR_MIN_CHARS` (20) extracted characters are rendered (300 dpi, grayscale, pixel cap) and OCR'd; longer of OCR/extracted text kept; page and document OCR status recorded; OCR failures never fail a document; cap `DOCINTEL_OCR_MAX_PAGES` (200); `reprocess` after installing Tesseract |
+| Tests (counted 2026-12-12) | **28** OCR tests: 17 offline (`test_ocr_units.py`: flags, merge rules, render cap, page isolation, command resolution, settings, error mapping) + 11 database (`test_ocr_db.py`), of which **3 use real Tesseract** on generated scanned and mixed PDFs (pipeline, chunking, embedding and search) |
+| Measured | ≈ 0.6 s per A4 page via WSL; 10k benchmark: 125/125 scanned pages OCR'd, 0 text pages sent to OCR |
+
+### Batch B5 — 10,000-PDF benchmark (2026-12-12) — ACTUAL RESULTS (full detail: docs/BENCHMARK_RESULTS.md)
+| Area | Result |
+|---|---|
+| Corpus | `benchmarks/generate_pdfs.py`, seed 20261212: 10,000 PDFs / 24,122 pages / 62.0 MB, 50 image-only (125 pages), unique needle sentence per document (manifest = ground truth). All 10,000 SHA-256 re-verified after the run |
+| Database | Separate `docintel_bench` on 127.0.0.1:5435 (pilot: `docintel_pilot_bench`, 300 PDFs) |
+| Outcome | **10,000 completed, 0 failed, 0 unfinished**; 10,000 distinct SHA-256 / sources / jobs (no duplicates); 24,122 pages, 45,830 chunks, 45,830 embeddings (all `is_real`, bge-small-en-v1.5, 384-d); 0 chunks without vector or crossing pages; 50/50 scanned docs OCR `completed` |
+| Interruption + resume | Segment 1 (AC): 6,295 docs in 2,557 s, then stopped by **system memory pressure** (Windows free RAM 244 MB; pipeline ≤ 778 MB). Resumed 11.7 h later with `--resume`: 0 files re-registered, 2 expired leases recovered (`lease_expired`), their 2nd attempt embedded only the 13 missing vectors. Attempts: 9,998 × 1, 2 × 2 |
+| Throughput | Total processing 4,709 s. **AC: 2.46 docs/s · 5.92 pages/s · 11.25 chunks/s** (7,988 docs / 3,247 s). **Battery: 1.38 docs/s · 6.36 chunks/s** (2,012 docs / 1,462 s; CPU throttled to ≈ 50 %). Projection: ≈ 68 min uninterrupted on AC |
+| Resources | System CPU ≈ 79–87 % on AC; pipeline Python ≤ 778 MB private; WSL VM ≤ 2.9 GB |
+| Storage | DB 8.6 → 342.7 MB (HNSW 89.5 MB, GIN 15.2 MB, embeddings table 163.4 MB, chunks 98.8 MB) |
+| Search (300 queries/case, seed 7, right page required) | full-text R@1 1.00, p50 2.76 / p95 4.18 ms; **hybrid R@1 = R@10 = MRR@10 = 1.00, p50 28.53 / p95 40.79 ms**; vector-only R@10 0.043, MRR@10 0.012 |
+| Vector diagnostic | HNSW recall = exact-scan recall (0.060 vs 0.060), 96.4 % top-10 overlap, self-retrieval 30/30 → low vector-only recall is the templated corpus (identifier-only differences), not the index |
+| Pilot finding fixed | 300-PDF pilot: hybrid R@1 0.59 → 1.00 after the RRF exact-tie rule (prefer full-text match) |
+| Issues met | (a) Memory pressure from outside the pipeline stopped segment 1 → resume used a memory guard (stop only the benchmark tree below 1.2 GB free; not triggered). (b) WSL VM idled out before the resume (connection refused, no data impact) → WSL kept alive during the run. (c) Laptop on battery for 24 min of segment 2 → reported separately |
+| App DB | 1 / 15 / 52 / 52 and chunk-text, embedding and document checksums identical before and after |
+
+### Batch B6 — Results write-up and final validation (2026-12-12)
+| Area | Result |
+|---|---|
+| Benchmark tooling | `run_benchmark.py`: MRR@10, `--evaluate-only`, vector needle diagnostic case; `reconcile.py` (segments + AC/battery windows from logs); `vector_diagnostic.py`; `report.py` MRR column |
+| New tests | `tests/integration/test_real_pdf_regression_db.py` (arXiv 1706.03762v7 end to end in `docintel_test`: SHA-256, 15/52/52, real 384-d, 3 queries → recorded pages); `tests/benchmark/test_bench_consistency.py` (6 read-only checks vs manifest; opt-in via `-m benchmark`, excluded by `addopts`) |
+| Validation | compileall OK; `pip check` clean; **default suite 275 passed, 0 failed, 0 skipped** (176 offline + 99 DB/OCR/model/API); `-m integration` 94, `-m ocr` 3, `-m model` 6, `-m benchmark` 6 passed; `git diff --check` clean; secret scan: `.env` password value in 0 of 69 files, only dummy test credentials; no data/PDF/model/results files tracked |
+| Docs | New docs/BENCHMARK_RESULTS.md; README, ARCHITECTURE, INGESTION, API updated with measured values and limitations |
+
+### Batch B7 — Real-world validation (2026-12-12) — ACTUAL RESULTS (detail: docs/REALWORLD_VALIDATION.md)
+| Area | Result |
+|---|---|
+| Corpus | 26 free public PDFs (arXiv ×8, NIST/NASA reports ×6 incl. 492- and 356-page documents, FIPS/IRS tables and forms ×4, Constitution/ERP 2024/CHIPS Act ×3, RFC 9110, NACA scans ×4), 62 MB, 2,665 pages; + a byte-identical duplicate and 2 image-only extracts (18 pages) of real scans. Sources/licences: `benchmarks/realworld_sources.tsv`; data git-ignored |
+| Database | Separate `docintel_real_bench` (100 MB); app and 10k DBs fingerprinted before/after: identical |
+| Ingestion (battery) | 29 files → 28 registered + 1 duplicate (2 sources, 1 document); **28/28 completed, 0 failed**; 2,683 pages, 10,081 chunks/real embeddings (after fix), 32 OCR pages; 830 s, 12.2 chunks/s |
+| Ground truth | 38 questions written from the documents before any search, confirmed on rendered pages (scans visually), all answering pages included, evidence quotes; `benchmarks/realworld_qrels.jsonl` (v2; v1 kept, q33 page 2 added after visual check) |
+| Search (final) | hybrid R@1 0.553 · R@5 0.816 · R@10 0.868 · MRR@10 0.667, p50 102 / p95 249 ms; vector 0.605 · 0.763 · 0.868 · 0.684, 55 / 70 ms; full-text 0.526 · 0.632 · 0.711 · 0.578, 46 / 198 ms. HTTP API identical results, hybrid 117 / 275 ms round trip; 422 on invalid input |
+| Defect 1 (fixed) | pdfium U+FFFE soft-hyphen markers split 7,066 words in 25/26 PDFs (36 % of chunks) → `normalize_text` re-joins them (+ unit test); re-processed real DB: 0 affected chunks; full-text R@10 0.684 → 0.711, vector R@10 0.816 → 0.842 |
+| Defect 2 (fixed by default) | Worker memory 5.2 GB on long documents (vs ≤ 0.78 GB synthetic): model batch 64 → 2.3 GB peak per process, 16 → 0.8 GB, same speed (5.8–5.9 chunks/s) → default `embedding_batch_size` = 16. Local `.env` still overrides with 64 (user's choice) |
+| OCR | Archive scans already carry OCR text (trusted as-is; sometimes garbled). Spot check on 18 hand-transcribed lines: our Tesseract 15/18 exact, 0.988 word recall vs embedded OCR 10/18, 0.968 |
+| Not fixed (documented) | Full-text all-terms semantics on natural questions; RRF equal weighting; lost ligatures; tables flattened column-wise; chart pages without text; q38 missed by all modes |
+| New files | `benchmarks/realworld_{sources.tsv,profile.py,prepare.py,eval.py,ocr_check.py,qrels.jsonl,qrels_v1.jsonl}`, `docs/REALWORLD_VALIDATION.md`; modified `extraction.py`, `config.py`, `embeddings.py`, `.env.example`, `tests/test_extraction.py`, docs |
+| Tests | compileall/pip check clean; **276 passed**, 0 failed, 0 skipped (+6 benchmark) |
+
+### Batch B8 — Performance and retrieval tuning (2026-12-12) — ACTUAL RESULTS (detail: docs/REALWORLD_VALIDATION.md, B8)
+| Area | Result |
+|---|---|
+| Local `.env` | Backed up to git-ignored `.env.backup-20261212-b7` (mode 600, byte-identical, not displayed); only `DOCINTEL_EMBEDDING_BATCH_SIZE` 64 → 16 changed (51 lines / all keys preserved); app loads 16 |
+| Batch 16 vs 64 (AC, identical workload, fresh DBs `docintel_real_ac16_bench` / `_ac64_bench`) | 894.4 vs 995.0 s · 0.0313 vs 0.0281 PDFs/s · 11.28 vs 10.14 chunks/s · peak worker RAM 1,670 vs 5,095 MB · CPU avg 61 vs 59 % · 0 vs 0 failures → **16** (one run each) |
+| Retrieval variants (same 38 questions, qrels v2; all listed in the doc) | Vector weights 1.5/2/3: hybrid MRR 0.680–0.693, not confirmed (w=2: 7 better / 4 worse, p=0.55) → weight stays 1.0. `all_then_coverage`: good here but synthetic hybrid R@1 1.00 → 0.19 → rejected. **`all_else_coverage`** (default): FTS 12 better / 2 worse (p=0.013), hybrid all metrics up (p=0.18, not significant), synthetic identical |
+| OCR fallback | Evidence: archive OCR pages median vocab score 0.75 (34/166 < 0.6), blanket re-OCR a wash (83 vs 82 pages). Rule: OCR pages < 0.6, keep only if ≥ 0.1 better (default on). 47 checked → 17 replaced (all scans, 0 born-digital); q35 not found → rank 1; synthetic 10k: 0 pages flagged |
+| Final (fresh AC ingestion, defaults) | hybrid R@1 0.632 · R@5 0.895 · R@10 0.974 · MRR@10 0.731, p50 71.6 / p95 193.2 ms; full-text 0.684 / 0.842 / 0.895 / 0.759; HTTP hybrid 65 / 129 ms; old full-text strategy on same DB: hybrid 0.579 / 0.842 / 0.895 / 0.693 |
+| Code | `search.py` (weighted RRF, coverage strategies, injection-safe per-lexeme SQL), `textquality.py` (new), `processing.py` (quality OCR), `config.py` (4 settings, batch 16), `embeddings.py`, `.env.example` |
+| Tests | New: weighted RRF, strategy validation, coverage SQL params, coverage ranking + equivalence with old behaviour (DB), hostile queries × 3 strategies, text-quality units, garbled-layer end-to-end with real Tesseract. **304 passed** default (189 offline + 115 DB/OCR/model/API) + 6 benchmark; compileall, pip check clean |
+| Data safety | App DB 1/15/52/52 and 10k DB identical to pre-B7 fingerprints; new DBs only added; no data deleted |
+
+### Batch B9 — Expanded evaluation, local reranker, release review (2026-12-12) — ACTUAL RESULTS (detail: docs/REALWORLD_VALIDATION.md, B9)
+| Area | Result |
+|---|---|
+| Evaluation set | `benchmarks/realworld_qrels_v3.jsonl`: 157 questions = 38 v2 (byte-identical) + 119 new; categories research 38, technical 40, tables 21, mixed 21, scanned 15, plaintext 7, several-documents 5, unanswerable 10; kinds factual/keyword 122, semantic/paraphrased 14, natural 6, multidoc 5, unanswerable 10; 65 with > 1 relevant page, 13 with > 1 relevant document |
+| Ground-truth method | Questions written from original-PDF excerpts before any search; `realworld_qrels_build.py` pattern-scans every page of the originals; every new answerable question verified on the rendered page (108 crops + 1 full page); unanswerable verified by corpus scan; secondary matches reviewed — 4 questions corrected, 5 pages excluded |
+| Reranker | `src/docintel/rerank.py` (fastembed `TextCrossEncoder`, no new dependency), settings `search_rerank` (off), `search_rerank_model` (Xenova/ms-marco-MiniLM-L-6-v2, Apache-2.0, 0.08 GB), `search_rerank_candidates` (30, fixed a priori); API `rerank` field + `rerank_score`/`rank_before_rerank`/`reranked`; CLI `--rerank`; falls back to RRF order on missing model or any scoring error; scoring serialised like the embedder |
+| Results (147 answerable, AC) | full-text 0.565/0.769/0.809/0.656; vector 0.537/0.755/0.864/0.633; **hybrid 0.585/0.816/0.891/0.687, p50 71 / p95 187 ms**; **+MiniLM top-30 0.653/0.878/0.932/0.739** (35 better/19 worse, p=0.040), p50 2,118 ms (2 threads) / 1,458 ms (8); jina-tiny 0.585/0.871/0.912/0.710 (p=0.44); top-10 0.633/0.857/0.891/0.718 (p=0.079); top-50 = top-30 quality, 3.3 s. Doc acc.@1 0.959 vs page acc.@1 0.585 |
+| Resources | embedder only: load 0.87 s, peak WS 254 MB; + MiniLM: +0.15 s load, peak WS ~1,300 MB, private ~2.1 GB |
+| Decision | Reranker **opt-in, not default** (confirmed gain, but 20–30× latency and ~1 GB RAM on this CPU) |
+| Fixes found during B9 | Vocabulary loader picked the first `tokenizer.json` (wrong once a reranker is cached) → now the embedding model's (+ test); reranker runtime errors fall back instead of HTTP 500 (+ test) |
+| Validation | compileall, pip check clean; **313 passed** default (197 offline + 116 DB/OCR/model/API) + 6 benchmark; app DB and 10k DB identical to pre-B7 fingerprints; real-world DBs intact |
+
 **Resuming after a reboot:** open a terminal in `C:\Users\user\Desktop\doc-intelligence-rag`, run `claude --continue`, and point Claude at this file. Next steps in order: verify WSL (`wsl --version`, `wsl --status`) → B: `wsl --install -d Ubuntu-24.04` (you create the Linux username/password) → D: Docker Engine inside Ubuntu via `wsl -u root` → E: `docker-compose.yml` + git-ignored `.env` (inspect before start; pinned pgvector image; bind `127.0.0.1:5435`) → F: connectivity, `CREATE EXTENSION vector`, persistence across `docker compose down/up` and `wsl --shutdown`. Never touch PostgreSQL on 5432–5434. Do not start B2 until B0 is verified.
 
 ## 4. Environment Findings (Task 0.1)
@@ -235,7 +326,7 @@ Method: a read-only fingerprint (`docs/sql/persistence_snapshot.sql` plus a volu
 | Disk | C: ~226 GB free, D: ~597 GB free | Fine |
 | Python / git / Node | 3.12.10 / 2.56.0 / v24.21.0 | |
 | WSL / Docker | WSL 3.0.5 + Ubuntu 24.04 (WSL 2) ✅; **Docker Desktop 4.102.0** ✅ (engine 29.10.1) installed 2026-12-11; **backend WSL 2, ≈5.79 GiB / 8 CPUs** (from `.wslconfig`) | Enough for pgvector at 10k PDFs (estimate); limits shared with Ubuntu-24.04 |
-| Tesseract | Not installed | Blocks B4 |
+| Tesseract | Not installed at Task 0.1 | Installed later in WSL (5.3.4, B4) |
 | MSVC build tools | Not installed | Wheel-only packages locally |
 | Windows long paths | Disabled | Keep paths short |
 | Windows symlinks | Not available (no Developer Mode) | HF model cache stores copies; harmless warning |
@@ -282,6 +373,9 @@ Method: a read-only fingerprint (`docs/sql/persistence_snapshot.sql` plus a volu
 | AD-31 | Two commit stages per document (extraction, embedding batches): partial work is kept and resumed, vectors never recomputed on retry | **New** (B2) |
 | AD-32 | One DB connection per process (no pool library; ≤ 3 processes). `psycopg_pool` deferred to the B3 API | **New** (B2) — avoids an unapproved dependency |
 | AD-33 | No `pgvector` Python package: vectors are sent as text literals with a `::vector` cast | **New** (B2) — avoids a new dependency |
+| AD-35 | Hybrid = PostgreSQL FTS (`websearch_to_tsquery`, english) + pgvector cosine (HNSW), fused with RRF k=60; no reranker or LLM | **New** (B3) |
+| AD-36 | Search only `completed` documents with ≥1 current source path | **New** (B3) |
+| AD-37 | API: FastAPI + psycopg_pool, loopback-only, no auth (local), opaque 500 refs | **New** (B3) |
 | AD-34 | Integration tests use a separate `docintel_test` database and skip as BLOCKED, never pass, when the DB is unreachable | **New** (B2) |
 
 ## 6. Dependencies
@@ -309,7 +403,7 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 |---|---|---|
 | WSL2 + Ubuntu, Docker Engine + Compose, `pgvector/pgvector` image | B0 | Free / Apache-2.0 / PostgreSQL |
 | pgvector-python 0.5.1 | B2 | MIT (psycopg already installed) |
-| FastAPI, Uvicorn, python-multipart, httpx | B3 | MIT/BSD |
+| ~~FastAPI, Uvicorn, httpx~~ | B3 | **Installed** (see §3 B3); python-multipart not needed (no uploads) |
 | Tesseract (Windows installer) + pytesseract | B4 | Apache-2.0 |
 
 ## 7. Licence & Cost Warnings
@@ -351,6 +445,17 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | `tests/test_config.py`, `tests/test_units_misc.py` | Created (B2) | 31 offline unit tests |
 | `tests/integration/conftest.py`, `test_schema.py`, `test_jobs.py`, `test_ingestion.py`, `test_bulk.py` | Created (B2) | 48 DB integration tests |
 | `README.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/INGESTION.md` | Created (B2) | Documentation |
+| `src/docintel/search.py`, `api.py`, `docs/API.md`, `tests/test_search_units.py`, `tests/test_api_units.py`, `tests/integration/test_search_db.py` | Created (B3) | Hybrid search + API |
+| `src/docintel/ocr.py`, `tests/test_ocr_units.py`, `tests/integration/test_ocr_db.py` | Created (B4) | OCR fallback |
+| `benchmarks/generate_pdfs.py`, `run_benchmark.py`, `report.py` | Created (B5) | Corpus generator, benchmark runner, report |
+| `benchmarks/reconcile.py`, `vector_diagnostic.py` | Created (B6) | Segment reconciliation, vector diagnostic |
+| `benchmarks/run_benchmark.py`, `report.py` | Modified (B6) | MRR@10, `--evaluate-only`, diagnostic case |
+| `tests/integration/test_real_pdf_regression_db.py`, `tests/benchmark/test_bench_consistency.py` | Created (B6) | Real-PDF regression; benchmark consistency |
+| `pyproject.toml` | Modified (B6) | `addopts = "-m 'not benchmark'"` |
+| `docs/BENCHMARK_RESULTS.md` | Created (B6) | Measured 10k results |
+| `README.md`, `docs/ARCHITECTURE.md`, `docs/INGESTION.md`, `docs/API.md` | Modified (B6) | Measured results, limitations |
+| `src/docintel/rerank.py`, `tests/...` reranker tests, `benchmarks/realworld_qrels_v3*.{jsonl,py}`, `realworld_qrels_build.py`, `rerank_resources.py` | Created (B9) | Reranker, expanded evaluation |
+| `search.py`, `api.py`, `cli.py`, `config.py`, `textquality.py`, `processing.py`, `realworld_eval.py`, docs | Modified (B9) | Reranker wiring, vocabulary fix, evaluator |
 
 ## 9. Tests Performed
 
@@ -445,21 +550,19 @@ Extraction (~0.2 s per 15-page PDF) and DB writes are additional but much smalle
 
 ## 11. Pending Work
 
-1. **W-4** — user confirms Docker Desktop licence eligibility (or a paid subscription).
-2. **E/B2 verification** — `docker compose up -d`; `python -m docintel migrate up`; `python -m docintel check`; `pytest -m integration -rs`; fix failures; ingest the arXiv PDF with the real model; record DB results. Then F: persistence across `docker compose down/up` and `wsl --shutdown`.
-3. **B3** — FTS, vector, hybrid (RRF) search, Top-K, pagination; FastAPI endpoints.
-4. **B4** — OCR fallback (Tesseract).
-5. **B5** — collect 20–50 public PDFs; generate 10,000 synthetic PDFs; benchmarks; FTS vs vector vs hybrid comparison.
-6. **B6** — README with results.
+1. Commit B3–B6 when the user asks (working tree reviewed; nothing committed or pushed).
+2. Optional extensions (not required by the mentor scope): 20–50 real public PDFs + a judged relevance
+   set (Q-1); concurrent API load test; reranker; 100k-document run on AC (projection ≈ 11 h embedding).
+3. ~~W-4, E/B2 verification, B3, B4, B5, B6~~ — done (see §3).
 
 ## 12. Open Questions
 
 | # | Question | Needed by |
 |---|---|---|
-| Q-1 | Which public source for the 20–50 real PDFs (e.g. arXiv, government reports)? | B5 (sooner helps B2 testing) |
+| Q-1 | ~~Which public source for the 20–50 real PDFs?~~ **Closed (B7):** arXiv, NIST, NASA NTRS, IRS, GPO/govinfo, RFC Editor | — |
 | Q-3 | ~~MinIO status~~ | Closed (MinIO removed) |
 | Q-4 | Duplicate detection needs the DB → covered by B2 schema | Closed |
-| Q-6 | **Embedding throughput for 10k** — (a) AC benchmark ✅ done: ceiling 14.8 chunks/s. Remaining options: (b) keep synthetic PDFs short (fewer chunks); (c) faster model, e.g. all-MiniLM-L6-v2 (6 layers, ~2× faster, lower quality); (d) Intel iGPU via OpenVINO (new dependency); (e) real embeddings for real PDFs + a measured subset, fake embeddings for the full 10k capacity run (allowed by AD-10) | Before B5 |
+| Q-6 | ~~**Embedding throughput for 10k**~~ **Closed 2026-12-12:** real model for all 10k (short PDFs, ≈ 4.6 chunks each) took 4,709 s; 0 fake vectors. — (a) AC benchmark ✅ done: ceiling 14.8 chunks/s. Remaining options: (b) keep synthetic PDFs short (fewer chunks); (c) faster model, e.g. all-MiniLM-L6-v2 (6 layers, ~2× faster, lower quality); (d) Intel iGPU via OpenVINO (new dependency); (e) real embeddings for real PDFs + a measured subset, fake embeddings for the full 10k capacity run (allowed by AD-10) | Before B5 |
 | Q-7 | ~~Confirm W-5~~ | Closed — MIT verified |
 | Q-8 | ~~Commit B1?~~ | Closed — commit `2564ffa` (16 files, no data/models/secrets) |
 | Q-9 | Revised Step A — Option 1 (`wsl --update`) failed; winget non-elevated failed (needs admin). Next: same winget command elevated — (i) Claude launches it via `Start-Process -Verb RunAs` (admin prompt for winget/App Installer, Microsoft Corporation), or (ii) user runs it in an "Run as administrator" terminal. Then `wsl --version`, `wsl --status`; `wsl --install --no-distribution` needs separate approval | Now |
@@ -469,15 +572,23 @@ Extraction (~0.2 s per 15-page PDF) and DB writes are additional but much smalle
 | Issue | Impact | Plan |
 |---|---|---|
 | ~~Docker engine memory only 1.913 GiB (Docker VMM backend)~~ | — | **Resolved 2026-12-11:** WSL 2 backend, ≈5.79 GiB / 8 CPUs |
-| Docker Desktop licence eligibility (W-4) unconfirmed | Possible paid-subscription requirement; **blocks starting the DB and all 48 integration tests** | User to confirm with the organisation |
-| B2 SQL never executed against PostgreSQL (audited offline only) | Schema, queue and pipeline may still have bugs no review can find | Run the 61 integration tests as soon as W-4 is resolved |
+| ~~Docker Desktop licence eligibility (W-4)~~ | — | **Resolved:** Route C, standalone Docker Engine in WSL (no Docker Desktop) |
+| ~~B2 SQL never executed against PostgreSQL~~ | — | **Resolved:** 94 integration tests pass; 10k benchmark |
 | Audit low findings R10, R12, R13, R19 documented, not fixed | See docs/ARCHITECTURE.md limitations | Revisit in B3/B5 |
 | Re-processing recomputes embeddings even if chunks are unchanged | Wasted CPU on explicit `reprocess` | Optional: reuse vectors by `chunk_key` |
 | Single DB role for app and migrations | OK for a loopback-only dev DB | Split roles before any shared deployment |
 | No `token_count` stored | bge truncates at 512 tokens; 1,000-char chunks are normally below that | Add if needed in B5 |
-| Embedding ceiling ~15 chunks/s (measured on AC) | Real-embedding 10k run ≈ 7.5 h at 40 chunks/PDF (projection) | Q-6 |
+| Embedding is the bottleneck: 11.25 chunks/s end to end on AC (10k benchmark) | 100k similar PDFs ≈ 11 h (projection); real PDFs have more chunks | Faster model / iGPU / more worker machines |
+| Laptop on battery halves throughput (CPU throttled) | Benchmarks must run on AC | Documented |
+| Idle WSL VM shuts down → PostgreSQL unreachable | Long runs fail to connect | Keep a WSL session open during runs |
+| Vector-only recall low on identifier queries (0.043 R@10 at 10k) | Exact codes/names need full-text | Hybrid is the default mode |
+| ~~Benchmark corpus is synthetic~~ | — | **Partly resolved (B7):** 26 real PDFs measured; still a small sample |
+| Real-document retrieval: hybrid R@1 0.585 on 147 questions (B9) | Right document first 96 %, right page 59 % | Opt-in reranker (0.653, slow); next: page-level fusion, cheaper reranking |
+| No abstention | Unanswerable questions still get 10 results | Calibrated reranker-score threshold on held-out questions |
+| ~~Embedded OCR text layers trusted as-is~~ | — | **Resolved (B8):** quality-based re-OCR (vocabulary heuristic; cannot judge numeric tables) |
+| ~~Local `.env` sets `DOCINTEL_EMBEDDING_BATCH_SIZE=64`~~ | — | **Resolved (B8):** set to 16 at the user's request; backup kept |
 | fastembed `parallel=` stalls on Windows | Built-in multiprocessing unusable | Use own worker processes (B2 design) |
 | CPU throttles to ~75% clock with all cores busy | More threads ≠ more speed | Cap embedding at 2 workers × 8 threads |
 | HF cache symlink warning on Windows | Harmless (files copied, not linked) | Ignore or set `HF_HUB_DISABLE_SYMLINKS_WARNING=1` |
-| Tesseract not installed | Blocks B4 | Approval at B4 |
+| ~~Tesseract not installed~~ | — | **Resolved (B4):** Tesseract 5.3.4 in WSL |
 | No MSVC build tools | Wheel-only packages locally | AD-19 |

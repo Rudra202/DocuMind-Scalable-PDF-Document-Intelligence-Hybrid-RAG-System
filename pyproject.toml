@@ -9,19 +9,29 @@ dependencies = [
     "pydantic-settings==2.16.4",  # MIT
     "fastembed==0.9.1",           # Apache-2.0 (pulls onnxruntime, MIT)
     "psycopg[binary]==3.3.10",    # LGPL-3.0 (unmodified library use); bundles libpq (PostgreSQL), OpenSSL 3 (Apache-2.0)
+    # B3 search API (licences checked 2026-12-12 from package metadata before install)
+    "psycopg-pool==3.3.4",        # LGPL-3.0-only (same terms as psycopg, see W-6)
+    "fastapi==0.167.0",           # MIT; pulls starlette 1.10.0 (BSD-3), annotated-doc (MIT),
+                                  # opentelemetry-api (Apache-2.0, API only: no SDK/exporter, sends nothing)
+    "uvicorn==0.56.0",            # BSD-3-Clause (plain, no [standard] extras)
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest==9.2.0",              # MIT
     "reportlab==5.1.3",           # BSD - generates test PDFs only
+    "httpx==0.29.0",              # BSD-3-Clause - FastAPI TestClient (already present via huggingface_hub)
 ]
 
 [tool.pytest.ini_options]
 # No packaging step yet: tests import the code straight from src/.
 pythonpath = ["src"]
 testpaths = ["tests"]
+# Benchmark checks need the 10k benchmark database: run them explicitly with -m benchmark.
+addopts = "-m 'not benchmark'"
 markers = [
     "model: uses the real local embedding model (downloads it on first run)",
     "integration: needs the project PostgreSQL + pgvector on 127.0.0.1:5435 (skipped as BLOCKED if unreachable)",
+    "ocr: needs local Tesseract (native or WSL Ubuntu; skipped as BLOCKED if unavailable)",
+    "benchmark: long-running benchmark checks (not part of the default suite)",
 ]

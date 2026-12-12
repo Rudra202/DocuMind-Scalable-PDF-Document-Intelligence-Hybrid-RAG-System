@@ -64,13 +64,19 @@ def validate_pdf(path: str | Path, max_bytes: int | None = None) -> None:
 
 _SPACES = re.compile(r"[ \t\f\v]+")
 _BLANK_LINES = re.compile(r"\n{3,}")
+# pdfium marks a word hyphenated across a line break with U+FFFE ("representa\ufffetion");
+# soft hyphens (U+00AD) mean the same. Removing the marker (and a following line break) re-joins
+# the word, so full-text search and embeddings see "representation". Found in 25 of 26 real PDFs (B7).
+_SOFT_HYPHEN_BREAK = re.compile(r"[\ufffe\u00ad][ \t]*(?:\r?\n[ \t]*)?")
 
 
 def normalize_text(text: str) -> str:
     """Make extracted text consistent and safe to store.
 
     NUL characters are removed because PostgreSQL text columns reject them.
+    Soft-hyphen line-break markers (U+FFFE from pdfium, U+00AD) are removed, re-joining the word.
     """
+    text = _SOFT_HYPHEN_BREAK.sub("", text)
     text = text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
     text = _SPACES.sub(" ", text)
     text = "\n".join(line.strip() for line in text.split("\n"))

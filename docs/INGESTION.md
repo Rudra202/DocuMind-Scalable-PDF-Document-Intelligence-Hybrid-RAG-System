@@ -23,7 +23,35 @@
    one transaction per batch.
 9. **Complete** — document `completed` and job `succeeded` in one transaction.
 
-Pages with < 20 characters are `ocr_required` (OCR = B4); the document still completes.
+### Text normalisation
+NUL characters are removed, whitespace is tidied, and soft-hyphen line-break markers (U+FFFE from pdfium,
+U+00AD) are removed so hyphenated words are re-joined ("representa\ufffetion" → "representation"; found in
+25 of 26 real PDFs, B7). Documents ingested before this change keep the markers until `reprocess`.
+
+### OCR fallback (B4)
+pypdfium2 text stays the primary path. Pages with fewer than `DOCINTEL_OCR_MIN_CHARS` (20)
+extracted characters are rendered (300 dpi, grayscale, very large pages scaled down) and read by
+local **Tesseract 5** — native `tesseract` if on PATH, otherwise Ubuntu's inside WSL. Text PDFs
+never call OCR. The longer of OCR and extracted text is kept; page metadata records chars,
+seconds and dpi.
+
+| Outcome | page `status` | document `ocr_status` |
+|---|---|---|
+| no page needed OCR | `extracted` | `not_needed` |
+| all needed pages OCR'd | `ocr_completed` | `completed` |
+| a page's OCR failed (engine error, timeout) | `failed` (error in page metadata) | `failed` |
+| OCR disabled / engine unavailable / over `DOCINTEL_OCR_MAX_PAGES` (200) | `ocr_required` | `required` |
+
+**Garbled text layers (B8):** pages that have text but a low vocabulary score (< `DOCINTEL_OCR_QUALITY_THRESHOLD`,
+default 0.6) are OCR'd too; the OCR text is kept only if it scores at least `DOCINTEL_OCR_QUALITY_MARGIN` (0.1)
+higher. Both scores are stored in the page metadata. Set the threshold to 0 to switch this off. The vocabulary is
+the embedding model's own tokenizer (`tokenizer.json` under `models/`; with several models cached, the one whose
+path contains the embedding model's name is used — fixed in B9 after a reranker model was added to the cache).
+
+OCR problems never fail the document: its other pages are still chunked, embedded and
+searchable. To OCR documents left `required` after installing Tesseract:
+`python -m docintel reprocess --document-id N` (repeat the flag for several).
+Measured: ~0.6 s per A4 page via WSL (0.17 s of that is `wsl.exe` start-up).
 
 ## Job lifecycle
 
@@ -56,7 +84,7 @@ queued ─claim─► running ─ok───────────────
 
 | Profile | Layout | Measured (AC power, arXiv chunks) |
 |---|---|---|
-| `performance` (default) | 2 processes × 8 threads | 14.8 chunks/s, CPU ~64 % |
+| `performance` (default) | 2 processes × 8 threads | 14.8 chunks/s, CPU ~64 % (embedding only); **11.25 chunks/s end to end** in the 10k benchmark |
 | `light` | 1 process × 8 threads | 12.2 chunks/s, CPU ~40 % |
 | custom | `--workers N --threads T` | — |
 
@@ -64,8 +92,23 @@ Ctrl+C / SIGTERM / SIGBREAK: each worker finishes its current document, returns 
 claimed jobs, and exits. A **second** Ctrl+C quits immediately (running jobs are recovered
 when their 30-minute lease expires). Progress (queue counts, chunks/s) is logged every 15 s as JSON.
 
-## Capacity planning (projection, not measured)
+## Capacity — measured at 10,000 PDFs (synthetic corpus)
 
-At 14.8 chunks/s: 10,000 PDFs × 40 chunks ≈ 7.5 h of embedding; × 10 chunks ≈ 1.9 h.
+Full results and method: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md).
+
+| | Measured |
+|---|---|
+| 10,000 PDFs (24,122 pages, 50 scanned) | 10,000 completed, 0 failed; 45,830 chunks, 45,830 real embeddings; 125/125 scanned pages OCR'd |
+| Processing time | 4,709 s (two segments; ≈ 68 min projected for an uninterrupted all-AC run) |
+| Throughput, `performance` profile, AC | 2.46 docs/s · 5.92 pages/s · **11.25 chunks/s** (CPU ≈ 80–87 %) |
+| Same, on battery | 1.38 docs/s · 6.36 chunks/s (CPU throttled to ≈ 50 %) — benchmark on AC |
+| Memory | all worker processes ≤ 778 MB private in total; PostgreSQL VM ≤ 2.9 GB. **Real long documents: batch 64 → 5.1 GB, batch 16 → 1.7 GB** for both workers together, and batch 16 was ~10 % faster (B8, AC, 28 real PDFs: 894 s vs 995 s) → default `DOCINTEL_EMBEDDING_BATCH_SIZE=16` |
+| Resume after a real interruption | 0 files re-registered, 2 expired leases recovered, only the 13 missing vectors computed |
+
+Embedding dominates (≈ 0.55 s per 4.7-chunk document on AC; extraction ≈ 0.01–0.06 s; OCR ≈ 0.6 s
+per page). Rule of thumb for planning (**estimate**): chunks ÷ 11 ≈ seconds on this laptop.
+The 14.8 chunks/s in the table above was a pure-embedding microbenchmark; end to end it is ~11.
+
 For capacity tests without the model cost, `DOCINTEL_EMBEDDER=fake` stores deterministic
 random vectors flagged `is_real = false` (AD-10) — never use them for quality results.
+The 10k benchmark used the real model throughout (0 fake vectors).

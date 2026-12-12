@@ -70,10 +70,15 @@ def _test_database(test_db_name):
 
 @pytest.fixture
 def db_settings(_test_database, tmp_path) -> Settings:
-    """Test-database settings with the fake embedder (fast; vectors flagged is_real=false)."""
+    """Test-database settings with the fake embedder (fast; vectors flagged is_real=false).
+
+    Automatic OCR is off so results never depend on whether Tesseract is installed; OCR tests
+    pass their engine explicitly (Worker(ocr_engine=...)).
+    """
     return _test_database.model_copy(
         update={
             "embedder": "fake",
+            "ocr_enabled": False,
             "data_dir": tmp_path / "data",
             "job_retry_base_s": 0.0,
             "job_retry_max_s": 0.0,

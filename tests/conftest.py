@@ -26,6 +26,90 @@ def make_pdf(path: Path, pages: list[list[str]], title: str = "", author: str = 
     return path
 
 
+def _font(size: int):
+    from PIL import ImageFont
+
+    for f in (r"C:\Windows\Fonts\arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        if Path(f).is_file():
+            return ImageFont.truetype(f, size)
+    return ImageFont.load_default(size=size)
+
+
+def scan_image(lines: list[str], size=(1700, 2200)):
+    """A white 'scanned page' image (200 dpi A4-ish) with black text lines."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("L", size, 255)
+    d = ImageDraw.Draw(img)
+    for i, line in enumerate(lines):
+        d.text((150, 200 + i * 70), line, font=_font(36), fill=0)
+    return img
+
+
+def make_scanned_pdf(path: Path, pages: list[list[str]]) -> Path:
+    """Image-only PDF (no text layer): what a scanner produces. pypdfium2 extracts nothing."""
+    imgs = [scan_image(lines) for lines in pages]
+    imgs[0].save(path, "PDF", resolution=200, save_all=True, append_images=imgs[1:])
+    return path
+
+
+def make_mixed_pdf(path: Path, text_lines: list[str], scanned_lines: list[str]) -> Path:
+    """Page 1: real text layer. Page 2: scanned image only."""
+    from reportlab.lib.utils import ImageReader
+
+    c = canvas.Canvas(str(path), pagesize=A4)
+    y = 800
+    for line in text_lines:
+        c.drawString(50, y, line)
+        y -= 16
+    c.showPage()
+    w, h = A4
+    c.drawImage(ImageReader(scan_image(scanned_lines)), 0, 0, width=w, height=h)
+    c.showPage()
+    c.save()
+    return path
+
+
+@pytest.fixture
+def scanned_pdf(tmp_path: Path) -> Path:
+    return make_scanned_pdf(tmp_path / "scanned_invoice.pdf", [
+        ["Scanned invoice INV-2026-0417", "Customer: Kestrel Logistics Ltd",
+         "Total amount due: 8,431.50 EUR", "Payment within 30 days of delivery."],
+        ["Page two of the scanned invoice.", "Delivery address: 14 Harbour Road, Leith."],
+    ])
+
+
+@pytest.fixture
+def mixed_pdf(tmp_path: Path) -> Path:
+    return make_mixed_pdf(
+        tmp_path / "mixed.pdf",
+        ["This first page has a normal text layer about maintenance schedules."],
+        ["Second page was scanned: warranty claim WC-7781 approved."],
+    )
+
+
+@pytest.fixture(scope="session")
+def tesseract():
+    """Real local Tesseract (native or WSL Ubuntu). Tests needing it are BLOCKED if absent."""
+    from docintel.ocr import OcrUnavailable, TesseractEngine, resolve_command
+
+    cmd = resolve_command("")
+    if cmd is None:
+        pytest.skip("BLOCKED: no Tesseract command (native or WSL) available")
+    engine = TesseractEngine(cmd)
+    try:
+        engine.version()
+    except OcrUnavailable as e:
+        pytest.skip(f"BLOCKED: Tesseract unavailable: {e}")
+    return engine
+
+
+@pytest.fixture
+def scan_image_maker():
+    """scan_image as a fixture (a rendered 'scanned page' image with the given text lines)."""
+    return scan_image
+
+
 @pytest.fixture
 def pdf_maker():
     """make_pdf as a fixture, so tests in sub-folders need not import this conftest."""

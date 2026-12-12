@@ -9,6 +9,8 @@
   failed         list failed jobs with their errors
   retry-failed   give failed jobs a fresh set of attempts
   reprocess      re-extract and re-embed specific documents
+  search QUERY   hybrid search from the terminal (full-text + vector, RRF)
+  serve          run the local HTTP API (FastAPI) on 127.0.0.1:8000
 """
 
 import argparse
@@ -149,6 +151,65 @@ def cmd_status(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_search(settings: Settings, args) -> int:
+    from docintel.db import connection as db_connection
+    from docintel.embeddings import create_embedder
+    from docintel.search import EmbedderUnavailable, SearchService, SearchValidationError, iter_results_text
+
+    cache: dict = {}
+
+    def embedder():
+        if "e" not in cache:
+            try:
+                cache["e"] = create_embedder(settings, threads=settings.api_embedding_threads)
+            except Exception as e:  # noqa: BLE001
+                raise EmbedderUnavailable(f"{type(e).__name__}: {e}") from e
+        return cache["e"]
+
+    from docintel.rerank import LazyReranker
+
+    svc = SearchService(settings, lambda: db_connection(settings), embedder,
+                        LazyReranker(settings, threads=settings.api_embedding_threads))
+    try:
+        resp = svc.search(args.query, top_k=args.top_k, mode=args.mode,
+                          candidates=args.candidates, rrf_k=args.rrf_k, rerank=args.rerank)
+    except SearchValidationError as e:
+        print(f"invalid search: {e}", file=sys.stderr)
+        return 2
+    except EmbedderUnavailable as e:
+        print(f"vector retrieval unavailable: {e}", file=sys.stderr)
+        return 3
+    if args.json:
+        from docintel.api import to_out
+
+        print(to_out(resp).model_dump_json(indent=2))
+    else:
+        for line in iter_results_text(resp):
+            print(line)
+        for w in resp.warnings:
+            print(f"warning: {w}", file=sys.stderr)
+        print(f"({len(resp.results)} results, mode={resp.mode}, fts={resp.fts_match}, "
+              f"{resp.timings_ms.get('total_ms')} ms)", file=sys.stderr)
+    return 0
+
+
+def cmd_serve(settings: Settings, args) -> int:
+    import uvicorn
+
+    from docintel.api import create_app
+    from docintel.config import _is_loopback
+
+    host = args.host or settings.api_host
+    port = args.port or settings.api_port
+    if settings.local_only and not _is_loopback(host):
+        print(f"refusing to bind {host}: local_only allows loopback hosts only", file=sys.stderr)
+        return 2
+    os.environ.setdefault("OTEL_SDK_DISABLED", "true")  # FastAPI ships the OpenTelemetry API only
+    uvicorn.run(create_app(settings), host=host, port=port, log_config=None,
+                access_log=True, workers=1)
+    return 0
+
+
 def cmd_failed(settings: Settings, args) -> int:
     with connection(settings) as conn:
         _print(jobs.failed_jobs(conn, args.limit))
@@ -254,6 +315,22 @@ def build_parser() -> argparse.ArgumentParser:
     w.set_defaults(fn=cmd_worker)
 
     sub.add_parser("status", help="counts").set_defaults(fn=cmd_status)
+
+    se = sub.add_parser("search", help="hybrid search from the terminal")
+    se.add_argument("query")
+    se.add_argument("--top-k", type=int, default=None)
+    se.add_argument("--mode", choices=["hybrid", "fts", "vector"], default="hybrid")
+    se.add_argument("--candidates", type=int, default=None)
+    se.add_argument("--rrf-k", type=int, default=None)
+    se.add_argument("--rerank", action=argparse.BooleanOptionalAction, default=None,
+                    help="rerank with the local cross-encoder (default: DOCINTEL_SEARCH_RERANK)")
+    se.add_argument("--json", action="store_true", help="print the API response JSON")
+    se.set_defaults(fn=cmd_search)
+
+    sv = sub.add_parser("serve", help="run the local HTTP API")
+    sv.add_argument("--host", default=None, help="default DOCINTEL_API_HOST (127.0.0.1)")
+    sv.add_argument("--port", type=int, default=None, help="default DOCINTEL_API_PORT (8000)")
+    sv.set_defaults(fn=cmd_serve)
 
     f = sub.add_parser("failed", help="list failed jobs")
     f.add_argument("--limit", type=int, default=50)

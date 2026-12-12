@@ -54,11 +54,27 @@ class Settings(BaseSettings):
     max_file_size_mb: int = 200
     max_pages: int = 5000  # larger PDFs are rejected (code too_many_pages): bounds work per job
 
+    # --- OCR fallback (B4): only pages with < ocr_min_chars extracted characters ---
+    ocr_enabled: bool = True
+    ocr_command: str = ""  # empty = native `tesseract` on PATH, else WSL Ubuntu's tesseract
+    ocr_lang: str = "eng"
+    ocr_dpi: int = 300
+    ocr_timeout_s: float = 120.0  # per page
+    ocr_max_pages: int = 200  # per document; further pages stay 'ocr_required'
+    # B8: also OCR pages whose text layer looks garbled (textquality score below the threshold) and keep
+    # the OCR text only if it scores at least ocr_quality_margin higher; 0 = off. Measured: real corpus
+    # 47 pages checked, 17 replaced (all archive scans, 0 born-digital), q35 missed -> rank 1;
+    # synthetic 10k: 0 pages flagged.
+    ocr_quality_threshold: float = 0.6
+    ocr_quality_margin: float = 0.1
+
     # --- Embeddings ---
     embedder: Literal["fastembed", "fake"] = "fastembed"  # "fake": simulation only (AD-10)
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dimensions: int = 384  # must match the vector(384) column
-    embedding_batch_size: int = 64
+    # Texts per model call. 16, not 64: on real long documents (B7) a 64-text batch raised one worker's
+    # peak memory to ~2.3 GB (16: ~0.8 GB) at the same measured speed (5.8-5.9 chunks/s per process).
+    embedding_batch_size: int = 16
     model_cache_dir: Path = Path("models")
     # Instruction prefix recommended by the bge model card for retrieval queries
     # (applied to queries only, never to document chunks). Empty string disables it.
@@ -78,6 +94,31 @@ class Settings(BaseSettings):
 
     # --- Bulk registration ---
     register_batch_size: int = 200  # files hashed and inserted per transaction
+
+    # --- Search (B3) ---
+    search_default_top_k: int = 10
+    search_max_top_k: int = 50
+    search_rrf_k: int = 60  # Reciprocal Rank Fusion constant (Cormack et al. 2009 default)
+    search_max_candidates: int = 200  # per-retriever list length cap before fusion
+    search_max_query_chars: int = 1000
+    # Full-text candidate strategy and RRF weight of the vector list (B8; full-text weight is 1).
+    # all_else_coverage: all terms; if none match, rank any-term matches by how many query terms they
+    # contain. B8: real-world full-text MRR@10 0.578 -> 0.733 (12 better / 2 worse of 38, p=0.013),
+    # hybrid 0.667 -> 0.705 (not significant); synthetic 10k unchanged. Vector weight 1: weighting
+    # was not confirmed. all_then_coverage regressed the synthetic run (hybrid R@1 1.00 -> 0.19).
+    search_fts_strategy: Literal["all_then_any", "all_then_coverage", "all_else_coverage"] = "all_else_coverage"
+    search_vector_weight: float = 1.0
+    # Optional cross-encoder reranking of the top hybrid candidates (B9). Off by default; see docs.
+    search_rerank: bool = False
+    search_rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    search_rerank_candidates: int = 30
+
+    # --- HTTP API (B3) ---
+    api_host: str = "127.0.0.1"  # loopback only unless local_only is switched off
+    api_port: int = 8000
+    api_pool_min: int = 1
+    api_pool_max: int = 4  # DB connections for the API process
+    api_embedding_threads: int = 2  # ONNX threads for query embeddings (queries are tiny)
 
     @model_validator(mode="after")
     def _check(self) -> "Settings":
@@ -104,6 +145,26 @@ class Settings(BaseSettings):
             raise ValueError("need 0 <= job_retry_base_s <= job_retry_max_s")
         if self.max_pages <= 0:
             raise ValueError("max_pages must be > 0")
+        if not 72 <= self.ocr_dpi <= 600 or self.ocr_timeout_s <= 0 or self.ocr_max_pages < 0:
+            raise ValueError("need 72 <= ocr_dpi <= 600, ocr_timeout_s > 0, ocr_max_pages >= 0")
+        if not 0 <= self.ocr_quality_threshold <= 1 or not 0 <= self.ocr_quality_margin <= 1:
+            raise ValueError("ocr_quality_threshold and ocr_quality_margin must be between 0 and 1")
+        if not 1 <= self.search_default_top_k <= self.search_max_top_k <= self.search_max_candidates:
+            raise ValueError("need 1 <= search_default_top_k <= search_max_top_k <= search_max_candidates")
+        if self.search_rrf_k < 1 or self.search_max_query_chars < 1:
+            raise ValueError("search_rrf_k and search_max_query_chars must be >= 1")
+        if not 1 <= self.search_rerank_candidates <= self.search_max_candidates:
+            raise ValueError("search_rerank_candidates must be between 1 and search_max_candidates")
+        if not 0.1 <= self.search_vector_weight <= 10:
+            raise ValueError("search_vector_weight must be between 0.1 and 10")
+        if not 1 <= self.api_pool_min <= self.api_pool_max:
+            raise ValueError("need 1 <= api_pool_min <= api_pool_max")
+        if self.api_embedding_threads < 1 or not 1 <= self.api_port <= 65535:
+            raise ValueError("invalid api_embedding_threads or api_port")
+        if self.api_port in FORBIDDEN_DB_PORTS or self.api_port == self.db_port:
+            raise ValueError(f"api_port {self.api_port} collides with a PostgreSQL port")
+        if self.local_only and not _is_loopback(self.api_host):
+            raise ValueError(f"api_host {self.api_host!r} is not loopback; local_only allows 127.0.0.1/localhost/::1")
         # Fix relative paths once, against the directory the program was started in, so every
         # worker process (and every stored path) agrees regardless of later directory changes.
         self.data_dir = self.data_dir.resolve()

@@ -46,3 +46,11 @@ def test_size_limit_is_enforced(multipage_pdf):
 def test_normalize_text_removes_nul_and_messy_whitespace():
     raw = "Hello\x00   world\r\n\r\n\r\n\r\nNext\t\tline   "
     assert normalize_text(raw) == "Hello world\n\nNext line"
+
+
+def test_normalize_text_rejoins_words_split_by_soft_hyphen_markers():
+    # pdfium returns U+FFFE where a word was hyphenated at a line end (seen in real arXiv/NIST PDFs)
+    assert normalize_text("language representa\ufffetion model") == "language representation model"
+    assert normalize_text("pre\ufffe\r\ntrain deep") == "pretrain deep"
+    assert normalize_text("re\u00ad\n  sult") == "result"
+    assert normalize_text("a real hyphen-\nbreak stays") == "a real hyphen-\nbreak stays"

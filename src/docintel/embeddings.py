@@ -30,7 +30,7 @@ class FastEmbedEmbedder:
         self,
         model_name: str = "BAAI/bge-small-en-v1.5",
         cache_dir: str | Path = "models",
-        batch_size: int = 64,
+        batch_size: int = 16,
         query_prefix: str = "",
         threads: int | None = None,
         local_files_only: bool = False,

@@ -74,3 +74,22 @@ def test_worker_profiles():
 def test_invalid_settings_rejected(kw):
     with pytest.raises(ValueError):
         make(**kw)
+
+
+def test_search_defaults_and_bounds():
+    s = make()
+    assert s.search_fts_strategy == "all_else_coverage" and s.search_vector_weight == 1.0
+    for bad in (0.0, 0.05, 11.0):
+        with pytest.raises((ValueError, ConfigError)):
+            make(search_vector_weight=bad)
+    with pytest.raises((ValueError, ConfigError)):
+        make(search_fts_strategy="bm25")
+
+
+def test_rerank_defaults_off_and_bounded():
+    s = make()
+    assert s.search_rerank is False and s.search_rerank_model == "Xenova/ms-marco-MiniLM-L-6-v2"
+    assert s.search_rerank_candidates == 30
+    for bad in (0, 201):
+        with pytest.raises((ValueError, ConfigError)):
+            make(search_rerank_candidates=bad)

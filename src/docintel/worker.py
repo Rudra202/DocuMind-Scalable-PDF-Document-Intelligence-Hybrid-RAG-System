@@ -28,11 +28,13 @@ from docintel.db import ReconnectingConnection, connection
 from docintel.embeddings import create_embedder
 from docintel.extraction import PDFValidationError
 from docintel.logging_setup import setup_logging
+from docintel.ocr import create_ocr_engine
 from docintel.processing import fail_permanently, process_job
 
 log = logging.getLogger(__name__)
 
 RECOVER_EVERY_S = 60.0
+_UNSET = object()  # "create the OCR engine from settings"
 DB_RETRY_LIMIT = 10  # consecutive connection failures (~10 min with backoff) before giving up
 
 
@@ -54,11 +56,13 @@ class Worker:
         threads: int | None = None,
         embedder=None,
         stop_event: threading.Event | None = None,
+        ocr_engine=_UNSET,
     ) -> None:
         self.settings = settings
         self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}"
         self.threads = threads
         self._embedder = embedder
+        self._ocr_engine = ocr_engine
         self.stop_event = stop_event or threading.Event()
         self.stats = WorkerStats()
         self._db = ReconnectingConnection(settings)
@@ -72,6 +76,15 @@ class Worker:
                                                "real": self._embedder.is_real,
                                                "threads": self.threads})
         return self._embedder
+
+    @property
+    def ocr_engine(self):
+        if self._ocr_engine is _UNSET:
+            self._ocr_engine = create_ocr_engine(self.settings)
+            log.info("ocr engine", extra={"worker": self.worker_id,
+                                          "command": None if self._ocr_engine is None
+                                          else " ".join(self._ocr_engine.command)})
+        return self._ocr_engine
 
     def run(self, exit_when_empty: bool = False, max_jobs: int | None = None) -> WorkerStats:
         processed = 0
@@ -146,7 +159,7 @@ class Worker:
         t0 = time.perf_counter()
         try:
             conn = self._db.get()
-            result = process_job(conn, job, self.settings, self.embedder)
+            result = process_job(conn, job, self.settings, self.embedder, self.ocr_engine)
         except psycopg.OperationalError as e:
             if not self._db.is_usable():
                 # Connection lost mid-job: nothing half-written is committed (every write is
@@ -175,6 +188,7 @@ class Worker:
         self.stats.chunks_embedded += result.embedded
         self.stats.embed_s += result.embed_s
         log.info("job succeeded", extra={**ctx, "pages": result.pages, "chunks": result.chunks,
+                                         "ocr_pages": result.ocr_pages,
                                          "embedded": result.embedded,
                                          "extract_s": round(result.extract_s, 3),
                                          "embed_s": round(result.embed_s, 3),

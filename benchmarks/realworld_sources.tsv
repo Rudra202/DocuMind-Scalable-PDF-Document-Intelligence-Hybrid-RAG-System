@@ -1,0 +1,28 @@
+category	file	url	licence_note
+research	arxiv_1706.03762_attention.pdf	https://arxiv.org/pdf/1706.03762v7	arXiv, free to read; not redistributed (git-ignored)
+research	arxiv_1810.04805_bert.pdf	https://arxiv.org/pdf/1810.04805v2	arXiv, free to read; not redistributed
+research	arxiv_2005.11401_rag.pdf	https://arxiv.org/pdf/2005.11401v4	arXiv, free to read; not redistributed
+research	arxiv_1908.10084_sbert.pdf	https://arxiv.org/pdf/1908.10084v1	arXiv, free to read; not redistributed
+research	arxiv_2004.12832_colbert.pdf	https://arxiv.org/pdf/2004.12832v2	arXiv, free to read; not redistributed
+research	arxiv_1603.09320_hnsw.pdf	https://arxiv.org/pdf/1603.09320v4	arXiv, free to read; not redistributed
+research	arxiv_2309.07597_cpack_bge.pdf	https://arxiv.org/pdf/2309.07597v5	arXiv, free to read; not redistributed
+research	arxiv_2312.10997_rag_survey.pdf	https://arxiv.org/pdf/2312.10997v5	arXiv, free to read; not redistributed
+technical	nist_sp800-53r5.pdf	https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf	US Government work (NIST), public domain in the US
+technical	nist_ai100-1_ai_rmf.pdf	https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf	US Government work (NIST), public domain in the US
+technical	nist_cswp29_csf2.pdf	https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf	US Government work (NIST), public domain in the US
+technical	nist_sp800-63b.pdf	https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-63b.pdf	US Government work (NIST), public domain in the US
+tables	nist_fips197_aes.pdf	https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.197-upd1.pdf	US Government work (NIST), public domain in the US
+tables	nist_fips180-4_sha.pdf	https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf	US Government work (NIST), public domain in the US
+tables	irs_fw4.pdf	https://www.irs.gov/pub/irs-pdf/fw4.pdf	US Government work (IRS), public domain
+tables	irs_p15t.pdf	https://www.irs.gov/pub/irs-pdf/p15t.pdf	US Government work (IRS), public domain
+mixed	us_constitution_gpo.pdf	https://www.govinfo.gov/content/pkg/CDOC-110hdoc50/pdf/CDOC-110hdoc50.pdf	US Government work (GPO), public domain
+scanned	naca_tr1135_compressible_flow.pdf	https://ntrs.nasa.gov/api/citations/19930091059/downloads/19930091059.pdf	NACA report (US Government), public domain
+scanned	naca_compressible_flow_tables_air.pdf	https://ntrs.nasa.gov/api/citations/19930082242/downloads/19930082242.pdf	NACA report (US Government), public domain
+scanned	naca_hypergeometric_tables.pdf	https://ntrs.nasa.gov/api/citations/19930082408/downloads/19930082408.pdf	NACA report (US Government), public domain
+scanned	naca_2d_compressible_flows.pdf	https://ntrs.nasa.gov/api/citations/19930084564/downloads/19930084564.pdf	NACA report (US Government), public domain
+technical	nasa_thermally_perfect_flow_2004.pdf	https://ntrs.nasa.gov/api/citations/20040110856/downloads/20040110856.pdf	NASA report (US Government), public domain
+plaintext	rfc9110_http_semantics.pdf	https://www.rfc-editor.org/rfc/rfc9110.pdf	IETF RFC, freely redistributable (BCP 78)
+mixed	erp_2024_economic_report.pdf	https://www.govinfo.gov/content/pkg/ERP-2024/pdf/ERP-2024.pdf	US Government work (GPO), public domain
+mixed	plaw_117_167_chips_act.pdf	https://www.govinfo.gov/content/pkg/PLAW-117publ167/pdf/PLAW-117publ167.pdf	US Government work (GPO), public domain
+technical	nasa_systems_engineering_handbook_2016.pdf	https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf	NASA (US Government), public domain
+# Not obtainable on 2026-12-12 (blocked or 404 for automated download): CDC MMWR mm7201 (403), RFC 8446 PDF (404), Federal Reserve MPR 2024-03 (404), BLS empsit (403)
