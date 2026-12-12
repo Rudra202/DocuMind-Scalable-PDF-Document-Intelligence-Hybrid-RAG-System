@@ -84,7 +84,7 @@ Measured at 10,000 PDFs (synthetic): see [BENCHMARK_RESULTS.md](BENCHMARK_RESULT
 * Benchmarked only on a **synthetic** 10k corpus (short, clean, templated PDFs) on one laptop;
   real-document throughput and quality, concurrency and 100k+ scale are not measured.
 * Vector-only retrieval is weak on identifier-style queries (made-up codes and names); hybrid
-  search compensates. No reranker.
+  search compensates. An optional local reranker exists (B9) but is off by default.
 * Real documents ([REALWORLD_VALIDATION.md](REALWORLD_VALIDATION.md)): on 147 judged answerable questions
   (B9), default hybrid Recall@1 0.585 / Recall@5 0.816 / MRR@10 0.687; with the opt-in reranker 0.653 / 0.878 /
   0.739. The right document is first for 96 % of questions, the right page for 59 %. No abstention: questions
@@ -113,7 +113,7 @@ Measured at 10,000 PDFs (synthetic): see [BENCHMARK_RESULTS.md](BENCHMARK_RESULT
 * Single database role (the container's owner role) for app and migrations; acceptable for a
   loopback-only dev database, should be split for any shared deployment.
 * Worker processes are started by the CLI; there is no service manager / auto-restart.
-* B3 search: no reranker or LLM answer generation (optional extension); no query-term
+* Search: no LLM answer generation (optional extension; reranking is opt-in since B9); no query-term
   highlighting; the full-text config is fixed to `english` (non-English text gets weaker
   full-text matching, vector search still works); filters (by document, date) are not exposed yet;
   API has no authentication — acceptable only because it binds to 127.0.0.1;

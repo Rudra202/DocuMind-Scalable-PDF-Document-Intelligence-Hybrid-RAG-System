@@ -1,6 +1,6 @@
 # PROJECT_PROGRESS.md — Scalable PDF Extraction & Retrieval System
 
-_Last updated: 2026-12-12 (B9)_
+_Last updated: 2026-12-12 (B10)_
 
 ## 1. Current Position
 
@@ -9,6 +9,7 @@ _Last updated: 2026-12-12 (B9)_
 | Current phase | Implementation (mentor-aligned MVP, 14–24 h deadline) |
 | Last completed | **B0–B6 ✅ (2026-12-12; B3–B6 uncommitted on top of `f0be975`).** B4 OCR (Tesseract 5.3.4 in WSL). **B5: 10,000-PDF benchmark complete — 10,000/10,000 completed, 0 failed**, 24,122 pages, 45,830 chunks, 45,830 real embeddings, 50/50 scanned PDFs OCR'd; 2.46 PDFs/s · 11.25 chunks/s on AC; hybrid Recall@1 = MRR@10 = 1.00, p50 28.5 / p95 40.8 ms. B6: docs/BENCHMARK_RESULTS.md + docs updated. Tests **275 passed (default) + 6 benchmark, 0 failed, 0 skipped**. App DB unchanged |
 | Blocker | None. |
+| B10 (2026-12-12) | **Launch readiness (docs only, no new features):** B3–B9 committed as `fc8fb77`. New docs: DEMO_GUIDE (every command re-run in an isolated `docintel_demo` database), PROJECT_SHOWCASE, CAREER_MATERIAL, INTERVIEW_PREPARATION (75 Q&A, code references verified), CODEBASE_WALKTHROUGH; README restructured (Mermaid architecture + ER diagrams, workflows, trade-offs). Verification: **313 passed** + 6 benchmark, compileall and pip check clean; demo ingestion 2/2 completed (19-page paper 8.8 s, 12-page image-only scan with OCR 30.1 s); API health, full-text, vector, hybrid and reranked search verified |
 | B9 (2026-12-12) | **Evaluation + reranker:** qrels v3 = 157 questions (38 v2 unchanged + 119 new, all visually verified; 10 unanswerable). Default hybrid on 147 answerable: R@1 0.585 · R@5 0.816 · R@10 0.891 · MRR 0.687, p50 71 ms. Opt-in local reranker (MiniLM-L-6, Apache-2.0): 0.653 · 0.878 · 0.932 · 0.739 (p=0.04) but p50 1.5–2.1 s, +~1 GB RAM → **not default**. Tests **313 passed** + 6 benchmark. All DBs intact |
 | B8 (2026-12-12) | **Tuning:** batch 16 vs 64 on AC: 894 s vs 995 s, 11.28 vs 10.14 chunks/s, peak worker RAM 1,670 vs 5,095 MB, 0 failures → default 16 (also set in local `.env`, backup kept). Full-text `all_else_coverage` (FTS MRR 0.578 → 0.733, p = 0.013) + quality-based re-OCR (17 garbled scan pages replaced, q35 fixed). Final hybrid R@1 0.632 · R@5 0.895 · R@10 0.974 · MRR@10 0.731 (B7 0.553 / 0.816 / 0.868 / 0.667); synthetic 10k unchanged. Tests **304 passed** + 6 benchmark. App DB and 10k DB unchanged |
 | B7 (2026-12-12) | **Real-world validation:** 26 public PDFs (+duplicate, +2 image-only scan extracts) → 28/28 completed, 0 failed; hybrid Recall@1 0.553 · Recall@5 0.816 · MRR@10 0.667 on 38 hand-judged questions; 2 defects fixed (U+FFFE soft hyphens, embedding memory). Tests **276 passed** + 6 benchmark. App DB and 10k DB unchanged. See docs/REALWORLD_VALIDATION.md |
@@ -312,6 +313,14 @@ Method: a read-only fingerprint (`docs/sql/persistence_snapshot.sql` plus a volu
 | Decision | Reranker **opt-in, not default** (confirmed gain, but 20–30× latency and ~1 GB RAM on this CPU) |
 | Fixes found during B9 | Vocabulary loader picked the first `tokenizer.json` (wrong once a reranker is cached) → now the embedding model's (+ test); reranker runtime errors fall back instead of HTTP 500 (+ test) |
 | Validation | compileall, pip check clean; **313 passed** default (197 offline + 116 DB/OCR/model/API) + 6 benchmark; app DB and 10k DB identical to pre-B7 fingerprints; real-world DBs intact |
+
+### Batch B10 — Launch, portfolio, demo and interview readiness (2026-12-12)
+| Area | Result |
+|---|---|
+| Git | B3–B9 release commit `fc8fb77` (approved), not pushed; B10 changes are documentation only, committed separately on top of it (not pushed) |
+| Demo | `docs/DEMO_GUIDE.md`: all commands executed against the current code in a separate database `docintel_demo` (app DB and benchmark DBs untouched): `check`, `migrate up`, `ingest` (RAG paper: 19 pages, 91 chunks, 8.8 s; NACA image-only scan: 12 OCR pages, 36 chunks, 30.1 s), re-ingest no-op (`already_known: 1`), FTS / vector / hybrid / `--rerank` searches, API `/health`, POST and GET `/search`, 422 validation, server stopped |
+| Docs | New: DEMO_GUIDE, PROJECT_SHOWCASE, CAREER_MATERIAL, INTERVIEW_PREPARATION, CODEBASE_WALKTHROUGH. README restructured without removing setup/use/troubleshooting content. ARCHITECTURE: two stale "no reranker" statements corrected |
+| Validation | **313 passed, 0 failed, 0 skipped** (40 s) + **6 benchmark passed**; compileall OK; `pip check` clean; pinned dependency list verified against the venv; symbol and link check of the new docs |
 
 **Resuming after a reboot:** open a terminal in `C:\Users\user\Desktop\doc-intelligence-rag`, run `claude --continue`, and point Claude at this file. Next steps in order: verify WSL (`wsl --version`, `wsl --status`) → B: `wsl --install -d Ubuntu-24.04` (you create the Linux username/password) → D: Docker Engine inside Ubuntu via `wsl -u root` → E: `docker-compose.yml` + git-ignored `.env` (inspect before start; pinned pgvector image; bind `127.0.0.1:5435`) → F: connectivity, `CREATE EXTENSION vector`, persistence across `docker compose down/up` and `wsl --shutdown`. Never touch PostgreSQL on 5432–5434. Do not start B2 until B0 is verified.
 
