@@ -1,4 +1,4 @@
-# Interview preparation — docintel
+# Interview preparation — DocuMind
 
 75 questions with answers, grouped by topic. Important answers have four parts:
 

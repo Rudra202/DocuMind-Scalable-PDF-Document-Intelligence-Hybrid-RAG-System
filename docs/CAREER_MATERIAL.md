@@ -1,4 +1,4 @@
-# Career material — docintel
+# Career material — DocuMind
 
 All numbers below are measured results from this repository (see README, docs/BENCHMARK_RESULTS.md and
 docs/REALWORLD_VALIDATION.md). Keep the qualifiers ("synthetic", "on one laptop", "opt-in") when you reuse them:
@@ -20,14 +20,14 @@ an interviewer will ask, and the honest version is the stronger one.
 
 ## 2. Short project description (resume)
 
-**docintel — Local PDF Document Intelligence & Hybrid Search** · Python, PostgreSQL, pgvector, FastAPI, ONNX
+**DocuMind — Scalable PDF Document Intelligence & Hybrid Search** · Python, PostgreSQL, pgvector, FastAPI, ONNX
 Local-first system that ingests born-digital and scanned PDFs, embeds them on the CPU and answers queries with
 hybrid full-text + vector retrieval and page-level citations. Benchmarked on 10,000 synthetic PDFs and evaluated
 on 157 hand-judged questions; 313 automated tests.
 
 ## 3. LinkedIn project description
 
-**docintel — local PDF document intelligence and hybrid retrieval**
+**DocuMind — scalable PDF document intelligence and hybrid retrieval**
 
 I built a system that turns a folder of PDFs into a searchable knowledge base without sending a single document
 to the cloud.
@@ -66,7 +66,7 @@ Suggested topics: `rag` `pgvector` `postgresql` `hybrid-search` `fastapi` `pdf` 
 
 ## 5. 30-second introduction
 
-"I built docintel, a local search system for PDF collections. It extracts text from PDFs — using OCR for scanned
+"I built DocuMind, a local search system for PDF collections. It extracts text from PDFs — using OCR for scanned
 pages — stores pages, chunks and embeddings in PostgreSQL with pgvector, and answers questions with hybrid search
 that combines keyword matching and semantic vectors. Every answer points to the exact page. I tested it on
 10,000 synthetic PDFs with zero failures and evaluated it on 157 hand-checked questions over real documents,

@@ -1,4 +1,4 @@
-# PROJECT_PROGRESS.md — Scalable PDF Extraction & Retrieval System
+# PROJECT_PROGRESS.md — DocuMind: Scalable PDF Extraction & Retrieval System
 
 _Last updated: 2026-12-12 (B10)_
 
@@ -52,7 +52,7 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 |---|---|
 | Prep: psycopg 3.3.10 | ✅ installed after licence check |
 | Prep: AC embedding benchmark | ✅ measured (§9); committed `bee7375` |
-| C: `C:\Users\user\.wslconfig` | ✅ created (memory=6GB, processors=8) |
+| C: `%USERPROFILE%\.wslconfig` | ✅ created (memory=6GB, processors=8) |
 | A: `wsl --install --no-distribution` (2026-12-11) | ❌ **Failed, no system change.** Exit code 1, message "The Windows Subsystem for Linux is not installed. You can install by running 'wsl.exe --install'." No admin prompt. Cause: only the **inbox WSL launcher** exists (`wsl.exe` 10.0.26100.8737, no WSL app package); it supports only `--install` (no options), `--update`, `--status`, `--help`. Plain `--install` would also install the default distribution — not approved. |
 | A, Option 1 step 1: `wsl --update` (2026-12-11) | ❌ **Failed, no system change.** Same exit code 1 and same "not installed… run 'wsl.exe --install'" message; no admin prompt. Stopped as instructed (unexpected behaviour). The inbox launcher accepts only plain `--install`. |
 | Read-only check | winget v1.30.320 available; Microsoft Store present; WSL app package absent; Windows 11 Home 26H2 build 26300.10248 |
@@ -69,7 +69,7 @@ Learning sequence replaced by the mentor problem statement (2026-12-11). Subtask
 | Checks after B | PostgreSQL still listening: 5432 (PID 5152), 5433 (PID 6832), 5434 (PID 7240) — new PIDs are from the reboot, not this step; 5435 free. `.wslconfig` unchanged (memory=6GB, processors=8, last written 12:47). No Docker/PostgreSQL installed; no project config changed. |
 | B (user, next) | Run `wsl -d Ubuntu-24.04` and create the Linux username/password, then `wsl -l -v` should show Running, 2 |
 | D (revised): tool choice | User selected **Docker Desktop with the WSL2 backend** in place of Docker Engine inside Ubuntu (AD-06 revised). Read-only pre-install check (2026-12-11): compatible, no conflicting Docker/Rancher/Podman, Virtual Machine Platform enabled, hypervisor running, 5435 free. Licence flagged: Docker Desktop is proprietary (free only for personal/education/non-commercial OSS/small business < 250 staff and < $10M revenue). The user has not stated in chat whether the organisation qualifies. |
-| D: Docker Desktop install (user, 2026-12-11 ~17:38) | ✅ User installed it and ran `docker run hello-world` successfully. Claude verified (read-only): **Docker Desktop 4.102.0, per-user install** in `C:\Users\user\AppData\Local\Programs\DockerDesktop` (HKCU uninstall entry; no `docker-users` group, no services). Docker client and server 29.10.1, linux/amd64. Context `desktop-linux` (active). Licence terms accepted in the app (`LicenseTermsVersion 2`). AutoStart = false. User PATH has `…\DockerDesktop\resources\bin` (Claude's shell predates it, so `docker` needed the full path). |
+| D: Docker Desktop install (user, 2026-12-11 ~17:38) | ✅ User installed it and ran `docker run hello-world` successfully. Claude verified (read-only): **Docker Desktop 4.102.0, per-user install** in `%LOCALAPPDATA%\Programs\DockerDesktop` (HKCU uninstall entry; no `docker-users` group, no services). Docker client and server 29.10.1, linux/amd64. Context `desktop-linux` (active). Licence terms accepted in the app (`LicenseTermsVersion 2`). AutoStart = false. User PATH has `…\DockerDesktop\resources\bin` (Claude's shell predates it, so `docker` needed the full path). |
 | D: resource inspection (read-only, 2026-12-11) | ⚠️ **Backend is Docker VMM, not WSL2.** `settings-store.json` and `install-settings.json` → `EngineTypeWindows: "docker-vmm"`; install log: feature flag `DockerVMMv2ByDefault: True` → "Selected backend mode: docker-vmm". `wsl -l -v --all` shows only Ubuntu-24.04, with no `docker-desktop` distro. **`docker info`: MemTotal 2,053,890,048 B = 1.913 GiB, NCPU 22**, kernel 7.0.14-linuxkit, overlayfs, cgroup v2. So `.wslconfig` (6 GB / 8 CPUs) does **not** apply to Docker; Docker VMM memory is set in Docker Desktop settings. Disk image `%LOCALAPPDATA%\Docker\vm-data\DockerDesktop.raw` has a logical size of about 354 GiB (sparse; real usage is far smaller). Containers: 1 (exited hello-world). Images: hello-world. Volumes: 0. Host RAM free 17.3 / 31.4 GB; C: 218.3 GB free. `.wslconfig` unchanged. PostgreSQL 5432 (5152), 5433 (6832), 5434 (7240) untouched; **5435 free and reserved**. |
 | D: backend decision | User decided: **Docker Desktop with the WSL 2 based engine**. The user switched it in the Docker Desktop GUI; Claude made no change. |
 | D: verify WSL 2 backend (read-only, 2026-12-11) | ✅ `settings-store.json` → `EngineTypeWindows: "wsl2"` (`install-settings.json` still records the installer's original `docker-vmm`; the saved setting overrides it). No admin policy locks the setting. `wsl -l -v --all`: `Ubuntu-24.04` Stopped, **WSL 2** (default) · `docker-desktop` Running, **WSL 2**. `docker info`: **NCPU 8, MemTotal 6,215,585,792 B ≈ 5.79 GiB**, kernel 6.18.58.1-microsoft-standard-WSL2. This matches `.wslconfig` (memory=6GB, processors=8; unchanged). With the WSL 2 engine, limits come only from `.wslconfig` and are shared with Ubuntu-24.04; Docker's Resources sliders do not apply. WSL 2 engine: 0 containers, 0 images, 0 volumes. |
@@ -322,7 +322,7 @@ Method: a read-only fingerprint (`docs/sql/persistence_snapshot.sql` plus a volu
 | Docs | New: DEMO_GUIDE, PROJECT_SHOWCASE, CAREER_MATERIAL, INTERVIEW_PREPARATION, CODEBASE_WALKTHROUGH. README restructured without removing setup/use/troubleshooting content. ARCHITECTURE: two stale "no reranker" statements corrected |
 | Validation | **313 passed, 0 failed, 0 skipped** (40 s) + **6 benchmark passed**; compileall OK; `pip check` clean; pinned dependency list verified against the venv; symbol and link check of the new docs |
 
-**Resuming after a reboot:** open a terminal in `C:\Users\user\Desktop\doc-intelligence-rag`, run `claude --continue`, and point Claude at this file. Next steps in order: verify WSL (`wsl --version`, `wsl --status`) → B: `wsl --install -d Ubuntu-24.04` (you create the Linux username/password) → D: Docker Engine inside Ubuntu via `wsl -u root` → E: `docker-compose.yml` + git-ignored `.env` (inspect before start; pinned pgvector image; bind `127.0.0.1:5435`) → F: connectivity, `CREATE EXTENSION vector`, persistence across `docker compose down/up` and `wsl --shutdown`. Never touch PostgreSQL on 5432–5434. Do not start B2 until B0 is verified.
+**Resuming after a reboot:** open a terminal in the project root, run `claude --continue`, and point Claude at this file. Next steps in order: verify WSL (`wsl --version`, `wsl --status`) → B: `wsl --install -d Ubuntu-24.04` (you create the Linux username/password) → D: Docker Engine inside Ubuntu via `wsl -u root` → E: `docker-compose.yml` + git-ignored `.env` (inspect before start; pinned pgvector image; bind `127.0.0.1:5435`) → F: connectivity, `CREATE EXTENSION vector`, persistence across `docker compose down/up` and `wsl --shutdown`. Never touch PostgreSQL on 5432–5434. Do not start B2 until B0 is verified.
 
 ## 4. Environment Findings (Task 0.1)
 
@@ -441,7 +441,7 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | `src/docintel/embeddings.py` | Created (B1) | Real (fastembed) + fake embedders |
 | `tests/conftest.py`, `tests/test_*.py` (5 files) | Created (B1) | 26 tests; test PDFs generated on the fly |
 | `pyproject.toml` | Modified (B0 prep) | Added pinned `psycopg[binary]==3.3.10` |
-| `C:\Users\user\.wslconfig` | Created (B0 prep, outside project, approved) | WSL2 limits: memory=6GB, processors=8. Delete to restore defaults |
+| `%USERPROFILE%\.wslconfig` | Created (B0 prep, outside project, approved) | WSL2 limits: memory=6GB, processors=8. Delete to restore defaults |
 | `docker-compose.yml`, `docker/postgres/initdb/01-extensions.sql` | Created (E) | Isolated PostgreSQL + pgvector on 127.0.0.1:5435 |
 | `.env` | Created (E, git-ignored) | Random DB password; never committed |
 | `.env.example` | Modified (B2) | DB_* variables, worker/queue settings; placeholder password only |

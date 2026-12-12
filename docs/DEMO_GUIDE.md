@@ -1,6 +1,6 @@
 # Demo guide
 
-A reliable local demonstration of docintel: ingest PDFs (including a scanned one), then search them with
+A reliable local demonstration of DocuMind (package and CLI: `docintel`): ingest PDFs (including a scanned one), then search them with
 full-text, vector, hybrid and reranked retrieval — from the CLI and the HTTP API.
 
 Every command below was run on 2026-12-12 against the current code (commit `fc8fb77`); the outputs shown are
@@ -53,10 +53,10 @@ Open PowerShell **in the project root** (every command assumes it; relative path
 and `data\` resolve against it).
 
 ```powershell
-cd C:\Users\user\Desktop\doc-intelligence-rag
+cd DocuMind-Scalable-PDF-Document-Intelligence-Hybrid-RAG-System      # your clone of the repository
 
-# Helper: Ubuntu's own docker, run as root, in this folder (never the Windows `docker`, which is Docker Desktop's CLI)
-function dk { wsl -d Ubuntu-24.04 -u root --cd /mnt/c/Users/user/Desktop/doc-intelligence-rag -- docker @args }
+# Helper: Ubuntu's own docker, run as root, in the current folder = the project root (never the Windows `docker`: it is Docker Desktop's CLI)
+function dk { wsl -d Ubuntu-24.04 -u root --cd "$PWD" -- docker @args }
 
 # Keep Ubuntu running: WSL stops an idle distro, and the database with it
 $keep = Start-Process wsl.exe -ArgumentList '-d','Ubuntu-24.04','-u','root','--','sleep','infinity' -WindowStyle Hidden -PassThru

@@ -1,10 +1,13 @@
-# docintel — local PDF document intelligence and hybrid retrieval
+# DocuMind — scalable PDF document intelligence and hybrid retrieval
 
-docintel turns a folder of PDFs — born-digital or scanned — into a searchable knowledge base **entirely on one
+DocuMind turns a folder of PDFs — born-digital or scanned — into a searchable knowledge base **entirely on one
 machine**. It extracts text page by page (with local Tesseract OCR for scanned pages), stores pages, chunks and
 384-dimensional embeddings in PostgreSQL + pgvector, and answers queries with **hybrid retrieval** (full-text +
 vector search fused with Reciprocal Rank Fusion), optionally reranked by a local cross-encoder. Every result
 points back to a document, a page and character offsets. No paid or external APIs: PDFs never leave the laptop.
+
+> **Naming:** the project is called DocuMind; its Python package and command-line tool are named `docintel`
+> (`python -m docintel …`, settings `DOCINTEL_*`, database `docintel`).
 
 Documentation: [Demo guide](docs/DEMO_GUIDE.md) · [Project showcase](docs/PROJECT_SHOWCASE.md) ·
 [Codebase walkthrough](docs/CODEBASE_WALKTHROUGH.md) · [Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) ·
@@ -204,7 +207,8 @@ Status codes: 200 OK · 422 invalid request · 503 database or (for `mode=vector
 ## Installation and local setup (Windows, PowerShell)
 
 ```powershell
-cd C:\Users\user\Desktop\doc-intelligence-rag
+git clone https://github.com/Rudra202/DocuMind-Scalable-PDF-Document-Intelligence-Hybrid-RAG-System.git
+cd DocuMind-Scalable-PDF-Document-Intelligence-Hybrid-RAG-System
 py -3.12 -m venv .venv                       # once
 .\.venv\Scripts\Activate.ps1
 python -m pip install pypdfium2==5.15.2 pydantic-settings==2.16.4 fastembed==0.9.1 "psycopg[binary]==3.3.10" `
@@ -214,7 +218,8 @@ Copy-Item .env.example .env                  # then set DOCINTEL_DB_PASSWORD (lo
 ```
 
 > **Runtime:** standalone Docker Engine inside WSL Ubuntu-24.04 (not Docker Desktop, licence W-4).
-> In PowerShell first define `function dk { wsl -d Ubuntu-24.04 -u root --cd /mnt/c/Users/user/Desktop/doc-intelligence-rag -- docker @args }`
+> In PowerShell first define `function dk { wsl -d Ubuntu-24.04 -u root --cd "$PWD" -- docker @args }`
+> (run it from the project root: `$PWD` becomes the folder Docker Compose works in)
 > and keep Ubuntu running while the database is in use (see docs/RUNBOOK_INTEGRATION.md, step 0).
 > Never use the Windows `docker` command for this project: it is Docker Desktop's CLI.
 

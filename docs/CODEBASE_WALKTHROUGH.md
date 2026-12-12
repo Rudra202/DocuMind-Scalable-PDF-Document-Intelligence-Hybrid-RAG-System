@@ -1,4 +1,4 @@
-# Codebase walkthrough
+# Codebase walkthrough — DocuMind
 
 A guided tour of the repository at commit `fc8fb77`, followed by two end-to-end traces through the real code:
 one search request and one PDF. Symbol names are the actual function and class names.
@@ -6,7 +6,7 @@ one search request and one PDF. Symbol names are the actual function and class n
 ## 1. Root folder
 
 ```
-doc-intelligence-rag/
+DocuMind-Scalable-PDF-Document-Intelligence-Hybrid-RAG-System/
 ├── src/docintel/            application package (all runtime code)
 │   └── migrations/          versioned plain-SQL schema migrations
 ├── tests/                   offline unit tests

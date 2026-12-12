@@ -12,7 +12,7 @@ Windows 127.0.0.1:5435 by WSL's localhost relay — IPv4 only, verified 2026-12-
 ## 0. Session setup and baseline
 
 ```powershell
-cd C:\Users\user\Desktop\doc-intelligence-rag
+cd DocuMind-Scalable-PDF-Document-Intelligence-Hybrid-RAG-System      # project root (your clone)
 .\.venv\Scripts\Activate.ps1
 $env:PYTHONPATH = "src"
 Remove-Item Env:DOCINTEL_DATABASE_URL -ErrorAction SilentlyContinue   # tests refuse a URL override
@@ -22,7 +22,7 @@ Test-Path .env                                                           # must 
 Get-Process "Docker Desktop","com.docker.backend" -ErrorAction SilentlyContinue   # expect nothing
 
 # Helper: Ubuntu's standalone Docker Engine, working directory = this project
-function dk { wsl -d Ubuntu-24.04 -u root --cd /mnt/c/Users/user/Desktop/doc-intelligence-rag -- docker @args }
+function dk { wsl -d Ubuntu-24.04 -u root --cd "$PWD" -- docker @args }
 
 # Keep Ubuntu (and dockerd) running: WSL stops an idle distro after ~15-60 s
 $keep = Start-Process wsl.exe -ArgumentList '-d','Ubuntu-24.04','-u','root','--','sleep','infinity' -WindowStyle Hidden -PassThru
@@ -65,7 +65,7 @@ PowerShell does not forward piped stdin through `wsl.exe` to `docker exec` (the 
 silently empty), so SQL files are redirected **inside Ubuntu**:
 
 ```powershell
-function dksql($file, $db = "docintel") { wsl -d Ubuntu-24.04 -u root --cd /mnt/c/Users/user/Desktop/doc-intelligence-rag -- bash -c "docker compose exec -T db psql -U docintel -d $db -v ON_ERROR_STOP=1 -P pager=off < $file" }
+function dksql($file, $db = "docintel") { wsl -d Ubuntu-24.04 -u root --cd "$PWD" -- bash -c "docker compose exec -T db psql -U docintel -d $db -v ON_ERROR_STOP=1 -P pager=off < $file" }
 dksql docs/sql/verify_db.sql
 ```
 Expected: PostgreSQL 17.x, vector 0.8.7, versions 1 and 2, `vector(384)`, indexes including

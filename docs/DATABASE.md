@@ -7,7 +7,7 @@ Ports 5432–5434 are other projects' PostgreSQL servers: never touch them.
 ## Start / stop / status
 
 > **Runtime:** standalone Docker Engine inside WSL Ubuntu-24.04 (not Docker Desktop, licence W-4).
-> In PowerShell first define `function dk { wsl -d Ubuntu-24.04 -u root --cd /mnt/c/Users/user/Desktop/doc-intelligence-rag -- docker @args }`
+> In PowerShell first define `function dk { wsl -d Ubuntu-24.04 -u root --cd "$PWD" -- docker @args }`
 > and keep Ubuntu running while the database is in use (see docs/RUNBOOK_INTEGRATION.md, step 0).
 > Never use the Windows `docker` command for this project: it is Docker Desktop's CLI.
 

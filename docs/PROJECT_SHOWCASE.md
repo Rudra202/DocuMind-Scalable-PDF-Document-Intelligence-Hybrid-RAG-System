@@ -1,8 +1,8 @@
-# Project showcase — docintel
+# Project showcase — DocuMind
 
 ## In one paragraph
 
-docintel is a local-first PDF document-intelligence and retrieval system. It ingests thousands of PDFs —
+DocuMind is a local-first PDF document-intelligence and retrieval system. It ingests thousands of PDFs —
 including scanned ones, via an OCR fallback — into PostgreSQL with pgvector, using a PostgreSQL-backed job queue
 and multi-process workers that compute embeddings locally on the CPU. It answers queries with hybrid retrieval
 (full-text + vector search fused with Reciprocal Rank Fusion) and an optional local cross-encoder reranker, and
