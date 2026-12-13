@@ -37,7 +37,10 @@ for both keyword and natural-language questions — locally, and with measured (
 * **Local embeddings** — fastembed (ONNX) `BAAI/bge-small-en-v1.5`, 384 dimensions, CPU only, batch 16.
 * **Hybrid retrieval** — PostgreSQL full-text (`tsvector` + GIN) and pgvector cosine search (HNSW), fused with
   Reciprocal Rank Fusion; optional local cross-encoder reranking (off by default).
-* **Interfaces** — CLI (`python -m docintel …`) and a FastAPI HTTP API (`/health`, `/search`) on 127.0.0.1.
+* **Interfaces** — CLI (`python -m docintel …`), a FastAPI HTTP API on 127.0.0.1 (`/health`, `/search`,
+  document library, upload and original-PDF endpoints) and a **local web application** (Next.js): dashboard,
+  drag-and-drop PDF upload with real processing status, document library, and search results that open the
+  original PDF at the matching page ([docs/FRONTEND.md](docs/FRONTEND.md)).
 * **Measured** — 10,000-PDF synthetic benchmark, 157-question hand-judged real-world evaluation, 313 automated
   tests (+6 benchmark checks).
 
@@ -201,6 +204,10 @@ Response (shortened):
 }
 ```
 
+Web-app endpoints (B11): `POST /documents/upload?filename=x.pdf` (raw `application/pdf` body; 201 queued,
+200 duplicate, 400/413/415 rejected), `GET /documents`, `GET /documents/batch?ids=`, `GET /documents/{id}`,
+`GET /documents/{id}/file[?download=true]` (Range supported; open at a page with `#page=N`), `GET /stats`.
+
 Status codes: 200 OK · 422 invalid request · 503 database or (for `mode=vector`) embedding model unavailable ·
 500 database error (with a reference id; no SQL or stack trace is returned). Full reference: [docs/API.md](docs/API.md).
 
@@ -236,6 +243,23 @@ Models are downloaded once into `models/` (run one command with `DOCINTEL_LOCAL_
 
 Ports 5432–5434 belong to other projects; the app refuses to connect to them.
 
+### Web application (B11)
+
+Needs Node.js 20+ and pnpm via Corepack (`corepack enable --install-directory "$env:APPDATA\npm" pnpm`, once).
+Three terminals from the project root, database running. Use the venv's Python: the global `python` lacks the
+project packages (`No module named 'psycopg'`).
+
+```powershell
+$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m docintel serve    # 1. API    → http://127.0.0.1:8000
+$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m docintel worker   # 2. worker (--profile light for 1 process)
+cd frontend; pnpm install --frozen-lockfile; pnpm dev                     # 3. UI     → http://localhost:3000
+```
+
+`frontend/.env.example` holds the only frontend setting, `NEXT_PUBLIC_API_BASE_URL` (default
+`http://127.0.0.1:8000`); copy it to `frontend/.env.local` only to change it. Backend settings
+`DOCINTEL_API_CORS_ORIGINS` and `DOCINTEL_UPLOAD_MAX_SIZE_MB` are in `.env.example`. Details, upload and status
+lifecycle, and page navigation: [docs/FRONTEND.md](docs/FRONTEND.md).
+
 ## Everyday use
 
 | Task | Command |
@@ -247,6 +271,7 @@ Ports 5432–5434 belong to other projects; the app refuses to connect to them.
 | Run workers that keep polling | `python -m docintel worker` (Ctrl+C stops gracefully) |
 | Search from the terminal | `python -m docintel search "attention heads" --top-k 5` (`--mode fts\|vector`, `--json`, `--rerank`) |
 | Run the search API | `python -m docintel serve` → http://127.0.0.1:8000/docs (see docs/API.md) |
+| Web app (API + worker running) | `cd frontend; pnpm start` → http://localhost:3000 (see docs/FRONTEND.md) |
 | Counts | `python -m docintel status` |
 | Failed jobs and why | `python -m docintel failed` |
 | Retry failed jobs | `python -m docintel retry-failed [--job-id N]` |
@@ -308,7 +333,8 @@ The most important: `DOCINTEL_DB_PASSWORD` (required), `DOCINTEL_WORKER_PROFILE`
 (default `true`: database must be local, model never downloaded), `DOCINTEL_EMBEDDER`
 (`fastembed`; `fake` is for capacity simulations only and is flagged `is_real = false`),
 `DOCINTEL_SEARCH_RERANK` (default `false`; the reranker model must be in `models/` — download it once with
-`DOCINTEL_LOCAL_ONLY=false`).
+`DOCINTEL_LOCAL_ONLY=false`), `DOCINTEL_API_CORS_ORIGINS` (web-app origins, default `http://localhost:3000,http://127.0.0.1:3000`)
+and `DOCINTEL_UPLOAD_MAX_SIZE_MB` (default 100). The frontend reads only `NEXT_PUBLIC_API_BASE_URL`.
 
 ## Testing
 
@@ -319,7 +345,13 @@ python -m pytest -m integration -rs    # database tests (separate database docin
 python -m pytest -m benchmark -rs      # read-only checks of the 10k benchmark database (opt-in)
 ```
 
-Latest run (2026-12-12, B10): **313 passed, 0 failed, 0 skipped** by default (offline units plus database, OCR,
+Frontend (in `frontend/`): `pnpm typecheck`, `pnpm lint`, `pnpm test` (Vitest), `pnpm build`, or all with `pnpm check`.
+
+Latest run (2026-12-13, B11): backend **360 passed, 0 failed, 0 skipped** (+6 benchmark checks deselected by
+default); frontend 28 tests passed (incl. sidebar navigation), typecheck, lint and production build clean; browser end-to-end run (upload →
+worker → library → search → open at page → download) passed in Microsoft Edge.
+
+Previous run (2026-12-12, B10): **313 passed, 0 failed, 0 skipped** by default (offline units plus database, OCR,
 real-model, reranker and API end-to-end tests, incl. a real arXiv PDF regression) in 40 s, plus **6 benchmark
 checks passed**.
 
@@ -340,6 +372,8 @@ reported as **SKIPPED with reason "BLOCKED"** when the database is not reachable
 | Jobs stay `running` after a crash | They are recovered automatically after `DOCINTEL_JOB_LEASE_S` (30 min). |
 | `connection refused` after a while, Ubuntu shows `Stopped` | WSL shuts an idle VM down. Keep a WSL session open during long runs, e.g. `wsl -d Ubuntu-24.04 -u root -- sleep infinity`. |
 | Ingestion suddenly ~2× slower | Laptop on battery (CPU throttled). Benchmark on AC power. |
+| Web app: "Cannot reach the DocuMind API" | Start `python -m docintel serve`; if the UI runs on another origin/port, add it to `DOCINTEL_API_CORS_ORIGINS`. |
+| Web app: uploads stay "Queued" | No worker running: `python -m docintel worker` (the Overview shows a warning). |
 
 ## Limitations
 
@@ -350,7 +384,8 @@ reported as **SKIPPED with reason "BLOCKED"** when the database is not reachable
 * No answer generation and no abstention: an unanswerable question still returns 10 results.
 * The reranker improves ranking but adds ~1.5–2 s per query on CPU.
 * The 157 questions were written and judged by one person.
-* The API has no authentication; it is safe only because it binds to 127.0.0.1.
+* The API and web app have no authentication; they are safe only because the API binds to 127.0.0.1
+  (single-user, local application).
 * Full list: "Known limitations" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Future improvements

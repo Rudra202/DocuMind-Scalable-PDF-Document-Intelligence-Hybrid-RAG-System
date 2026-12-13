@@ -94,6 +94,80 @@ curl -s -X POST http://127.0.0.1:8000/search -H 'Content-Type: application/json'
      -d '{"query":"attention heads","top_k":3}'
 ```
 
+## Document library endpoints (B11 web app)
+
+Used by the Next.js frontend ([FRONTEND.md](FRONTEND.md)); all of them work with plain HTTP clients too.
+CORS allows only `DOCINTEL_API_CORS_ORIGINS` (default `http://localhost:3000,http://127.0.0.1:3000`).
+No response contains a server filesystem path; error messages are scrubbed of paths.
+`GET /health` additionally reports `"upload": {"max_size_mb": 100}`.
+
+### `POST /documents/upload?filename=<name>.pdf`
+Body: the raw PDF bytes, `Content-Type: application/pdf` (no multipart). The file goes through the existing
+registration pipeline (validate → SHA-256 → dedupe → originals store → document + source rows → one queued job).
+
+| Status | When | Body |
+|---|---|---|
+| 201 | new document registered and queued | upload result (below), `duplicate: false` |
+| 200 | same SHA-256 as an existing document: nothing written | upload result, `duplicate: true`, existing document |
+| 400 | empty body (`code: empty`), missing filename | `{"detail": "...", "code": "..."}` |
+| 413 | larger than `DOCINTEL_UPLOAD_MAX_SIZE_MB` (declared or streamed) (`too_large`) | same |
+| 415 | name not `.pdf` (`not_pdf_extension`), wrong Content-Type (`unsupported_media_type`), no `%PDF-` signature (`not_pdf`) | same |
+| 503 | database unavailable | `{"detail":"database unavailable"}` |
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8000/documents/upload?filename=report.pdf" -Method Post `
+  -ContentType application/pdf -InFile .\report.pdf
+```
+```json
+{"filename": "Offshore Audit Report 2026.pdf", "duplicate": false, "status": "queued",
+ "message": "Uploaded and queued for processing.", "document_id": 2, "job_id": 2,
+ "document": {"id": 2, "filename": "Offshore Audit Report 2026.pdf", "status": "pending", "stage": "queued",
+              "file_size_bytes": 3370, "page_count": null, "chunk_count": 0, "searchable": false,
+              "job": {"id": 2, "status": "queued", "attempts": 0, "max_attempts": 3, "...": "..."}, "...": "..."}}
+```
+The filename is sanitised (last path component only, unsafe characters replaced): `../../x.pdf` → `x.pdf`.
+
+### Document object
+Returned by the endpoints below and inside upload results.
+
+| Field | Meaning |
+|---|---|
+| `id`, `document_uid`, `filename`, `sha256`, `file_size_bytes` | identity (filename = name at first registration) |
+| `page_count`, `chunk_count`, `ocr_status`, `ocr_page_count` | extraction results (`page_count` null until extracted) |
+| `status` | `pending` · `processing` · `completed` · `failed` (stored) |
+| `stage` | `queued` · `retry_scheduled` · `extracting` · `embedding` · `completed` · `failed` (derived from stored state, no estimates) |
+| `error_code`, `error_message` | why processing failed (paths scrubbed) |
+| `created_at`, `updated_at`, `processed_at` | ISO 8601 timestamps |
+| `searchable` | completed and has a current source (what `/search` can return) |
+| `job` | latest ingestion job: `id`, `status`, `attempts`, `max_attempts`, `available_at`, `started_at`, `completed_at`, `error_code`, `last_error` |
+| `embedded_chunks` | detail and batch only: chunks that already have a stored embedding (real progress) |
+
+### `GET /documents`
+Query: `q` (filename contains, case-insensitive, ≤ 200 chars; `%` and `_` are literal), `status`
+(`pending|processing|completed|failed`), `sort` (`newest` default, `oldest`, `name`, `largest`), `limit` 1–100
+(default 25), `offset` ≥ 0. Response `{"total": 2, "limit": 25, "offset": 0, "items": [<document>, ...]}`.
+
+### `GET /documents/batch?ids=2,5`
+1–100 positive ids → `{"items": [<document with embedded_chunks>, ...]}` (unknown ids are omitted). Used for
+upload status polling.
+
+### `GET /documents/{id}`
+`<document>` with `embedded_chunks`; 404 `document not found`; 422 for non-positive or non-integer ids.
+
+### `GET /documents/{id}/file` and `?download=true`
+The original PDF, resolved from the database and the originals store (never from a client path) and served only
+if its bytes match the document's SHA-256. `Content-Type: application/pdf`, `Content-Disposition: inline`
+(or `attachment` with `download=true`; RFC 5987 `filename*`), `X-Content-Type-Options: nosniff`. Supports
+`Range` (`206 Partial Content`, `Content-Range: bytes 0-7/3370`). Append `#page=N` in the browser to open at a
+page. 404 `document not found` / 404 `original PDF is not available on this machine` (file missing or altered).
+
+### `GET /stats`
+```json
+{"total_documents": 2, "completed": 2, "processing": 0, "pending": 0, "failed": 0, "total_pages": 7,
+ "total_chunks": 7, "total_embeddings": 7, "total_bytes": 5877, "jobs_queued": 0, "jobs_running": 0,
+ "jobs_failed": 0, "oldest_due_job_at": null, "last_job_activity_at": "2026-12-13T08:09:41.700+00:00"}
+```
+
 ## How retrieval works
 
 1. **Full-text**: `websearch_to_tsquery('english', query)` against `chunks.tsv` (GIN index

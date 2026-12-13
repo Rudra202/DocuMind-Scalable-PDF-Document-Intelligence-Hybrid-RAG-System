@@ -1,4 +1,5 @@
-"""Local HTTP API (B3): health + hybrid search. Run: python -m docintel serve
+"""Local HTTP API (B3): health + hybrid search; B11 adds the document library for the web app
+(upload, list, status, stats, original PDFs). Run: python -m docintel serve
 
 * Binds to 127.0.0.1 by default (local_only refuses other hosts).
 * DB access through a small psycopg_pool pool (api_pool_min..api_pool_max connections).
@@ -13,12 +14,15 @@ from contextlib import asynccontextmanager, contextmanager
 from typing import Literal
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from docintel import __version__
 from docintel.config import Settings, get_settings
+from docintel import library
 from docintel.embeddings import create_embedder
 from docintel.rerank import LazyReranker, RerankerUnavailable
 from docintel.search import (
@@ -210,7 +214,8 @@ def create_app(settings: Settings | None = None, embedder=None, service: SearchS
     @app.get("/health", summary="Service health")
     def health():
         out = {"status": "ok", "version": __version__,
-               "database": {"ok": False}, "embedder": None}
+               "database": {"ok": False}, "embedder": None,
+               "upload": {"max_size_mb": settings.upload_max_size_mb}}
         lazy = state.get("embedder")
         out["embedder"] = lazy.status() if lazy is not None else {"model": None, "loaded": None, "error": None}
         rr = state.get("reranker")
@@ -269,6 +274,128 @@ def create_app(settings: Settings | None = None, embedder=None, service: SearchS
         except ValueError as e:
             raise HTTPException(status_code=422, detail=_first_error(e)) from None
         return _run(svc, req)
+
+    # ------------------------------------------------------------ B11: document library
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
+        allow_headers=["Content-Type", "Range"],
+        expose_headers=["Content-Disposition", "Content-Range", "Accept-Ranges", "Content-Length"],
+        allow_credentials=False,
+        max_age=600,
+    )
+
+    @contextmanager
+    def db():
+        pool = state.get("pool")
+        if pool is None:
+            raise HTTPException(status_code=503, detail="database unavailable")
+        with pool.connection() as c:
+            yield c
+
+    def _in_db(fn, *args, **kwargs):
+        with db() as c:
+            return fn(c, *args, **kwargs)
+
+    @app.get("/stats", summary="Library statistics (documents, pages, chunks, queue)")
+    def stats():
+        return _in_db(library.library_stats)
+
+    @app.get("/documents", summary="List documents (filter by filename / status, paginated)")
+    def documents_list(
+        q: str | None = Query(None, max_length=200, description="Case-insensitive filename filter"),
+        status: Literal["pending", "processing", "completed", "failed"] | None = Query(None),
+        sort: Literal["newest", "oldest", "name", "largest"] = Query("newest"),
+        limit: int = Query(25, ge=1, le=100),
+        offset: int = Query(0, ge=0, le=1_000_000),
+    ):
+        return _in_db(library.list_documents, q=(q or "").strip() or None, status=status, sort=sort,
+                      limit=limit, offset=offset)
+
+    @app.get("/documents/batch", summary="Status of several documents (upload polling)")
+    def documents_batch(ids: str = Query(..., max_length=2000, description="Comma-separated document ids")):
+        try:
+            id_list = sorted({int(x) for x in ids.split(",") if x.strip()})
+        except ValueError:
+            raise HTTPException(status_code=422, detail="ids must be comma-separated integers") from None
+        if not id_list or len(id_list) > 100 or any(i < 1 for i in id_list):
+            raise HTTPException(status_code=422, detail="give 1-100 positive document ids")
+        return {"items": _in_db(library.get_documents, id_list)}
+
+    @app.get("/documents/{document_id}", summary="Document details and processing status")
+    def document_detail(document_id: int = Path(..., ge=1, le=2**62)):
+        doc = _in_db(library.get_document, document_id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail="document not found")
+        return doc
+
+    @app.get("/documents/{document_id}/file", summary="Original PDF (inline, or download=true)",
+             response_class=FileResponse)
+    def document_file(document_id: int = Path(..., ge=1, le=2**62),
+                      download: bool = Query(False, description="Send as an attachment")):
+        try:
+            original = _in_db(library.resolve_original, settings, document_id)
+        except FileNotFoundError:
+            log.warning("original file missing", extra={"document_id": document_id})
+            raise HTTPException(status_code=404, detail="original PDF is not available on this machine") from None
+        if original is None:
+            raise HTTPException(status_code=404, detail="document not found")
+        # FileResponse answers Range requests (206) itself; browsers' PDF viewers use them.
+        return FileResponse(
+            original.path, media_type="application/pdf", filename=original.filename,
+            content_disposition_type="attachment" if download else "inline",
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=0, must-revalidate"},
+        )
+
+    @app.post("/documents/upload", summary="Upload one PDF (raw application/pdf body)",
+              status_code=201, responses={200: {"description": "Duplicate of an existing document"}})
+    async def document_upload(request: Request,
+                              filename: str = Query(..., min_length=1, max_length=255,
+                                                    description="Original file name (must end in .pdf)")):
+        spooled = None
+        try:
+            name = library.safe_filename(filename)
+            if not library.content_type_ok(request.headers.get("content-type")):
+                raise library.UploadRejected("Content-Type must be application/pdf", "unsupported_media_type", 415)
+            declared = request.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > settings.upload_max_size_bytes:
+                raise library.UploadRejected(
+                    f"file is larger than the {settings.upload_max_size_mb} MB upload limit", "too_large", 413)
+            spool = await run_in_threadpool(library.UploadSpool, settings)
+            try:
+                async for chunk in request.stream():
+                    if chunk:
+                        spool.write(chunk)
+                spooled = spool.finish()
+            except BaseException:
+                spool.discard()
+                raise
+            library.check_spooled(spooled, settings)
+            if state.get("pool") is None:
+                raise HTTPException(status_code=503, detail="database unavailable")
+            result = await run_in_threadpool(_in_db, library.register_upload, settings, spooled, name)
+        except library.UploadRejected as e:
+            if spooled is not None:
+                spooled.path.unlink(missing_ok=True)
+            return JSONResponse(status_code=e.status, content={"detail": str(e), "code": e.code})
+        except BaseException:
+            if spooled is not None:
+                spooled.path.unlink(missing_ok=True)
+            raise
+        doc = result["document"]
+        body = {
+            "filename": name,
+            "duplicate": result["duplicate"],
+            "status": "duplicate" if result["duplicate"] else "queued",
+            "message": ("Identical content is already in the library (SHA-256 match); nothing new was queued."
+                        if result["duplicate"] else "Uploaded and queued for processing."),
+            "document_id": doc["id"],
+            "job_id": doc["job"]["id"] if doc["job"] else None,
+            "document": doc,
+        }
+        return JSONResponse(status_code=200 if result["duplicate"] else 201, content=body)
 
     return app
 

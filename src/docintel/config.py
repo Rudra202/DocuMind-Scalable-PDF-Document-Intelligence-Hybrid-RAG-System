@@ -119,6 +119,10 @@ class Settings(BaseSettings):
     api_pool_min: int = 1
     api_pool_max: int = 4  # DB connections for the API process
     api_embedding_threads: int = 2  # ONNX threads for query embeddings (queries are tiny)
+    # B11 web app: browser origins allowed to call the API (comma-separated; the Next.js dev/prod server).
+    api_cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    # B11 uploads: largest PDF accepted by POST /documents/upload (never above max_file_size_mb).
+    upload_max_size_mb: int = 100
 
     @model_validator(mode="after")
     def _check(self) -> "Settings":
@@ -137,6 +141,7 @@ class Settings(BaseSettings):
             "embed_store_batch": self.embed_store_batch,
             "register_batch_size": self.register_batch_size,
             "max_file_size_mb": self.max_file_size_mb,
+            "upload_max_size_mb": self.upload_max_size_mb,
         }
         for name, value in positive.items():
             if value <= 0:
@@ -161,6 +166,11 @@ class Settings(BaseSettings):
             raise ValueError("need 1 <= api_pool_min <= api_pool_max")
         if self.api_embedding_threads < 1 or not 1 <= self.api_port <= 65535:
             raise ValueError("invalid api_embedding_threads or api_port")
+        if self.upload_max_size_mb > self.max_file_size_mb:
+            raise ValueError("upload_max_size_mb must be <= max_file_size_mb (larger files would be registered as too_large)")
+        for origin in self.cors_origins:
+            if not origin.startswith(("http://", "https://")) or origin.endswith("/"):
+                raise ValueError(f"api_cors_origins entry {origin!r} must look like http://host:port (no trailing slash)")
         if self.api_port in FORBIDDEN_DB_PORTS or self.api_port == self.db_port:
             raise ValueError(f"api_port {self.api_port} collides with a PostgreSQL port")
         if self.local_only and not _is_loopback(self.api_host):
@@ -178,6 +188,19 @@ class Settings(BaseSettings):
     @property
     def originals_dir(self) -> Path:
         return self.data_dir / "originals"
+
+    @property
+    def uploads_dir(self) -> Path:
+        """Browser uploads land here (B11) before registration; git-ignored like all of data/."""
+        return self.data_dir / "uploads"
+
+    @property
+    def upload_max_size_bytes(self) -> int:
+        return self.upload_max_size_mb * 1024 * 1024
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip() for o in self.api_cors_origins.split(",") if o.strip()]
 
     def worker_layout(self) -> tuple[int, int]:
         """(processes, threads per process) for the selected profile."""

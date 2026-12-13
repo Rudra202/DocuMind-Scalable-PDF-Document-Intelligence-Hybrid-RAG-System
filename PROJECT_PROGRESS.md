@@ -1,6 +1,6 @@
 # PROJECT_PROGRESS.md — DocuMind: Scalable PDF Extraction & Retrieval System
 
-_Last updated: 2026-12-12 (B10)_
+_Last updated: 2026-12-13 (B11)_
 
 ## 1. Current Position
 
@@ -9,6 +9,7 @@ _Last updated: 2026-12-12 (B10)_
 | Current phase | Implementation (mentor-aligned MVP, 14–24 h deadline) |
 | Last completed | **B0–B6 ✅ (2026-12-12; B3–B6 uncommitted on top of `f0be975`).** B4 OCR (Tesseract 5.3.4 in WSL). **B5: 10,000-PDF benchmark complete — 10,000/10,000 completed, 0 failed**, 24,122 pages, 45,830 chunks, 45,830 real embeddings, 50/50 scanned PDFs OCR'd; 2.46 PDFs/s · 11.25 chunks/s on AC; hybrid Recall@1 = MRR@10 = 1.00, p50 28.5 / p95 40.8 ms. B6: docs/BENCHMARK_RESULTS.md + docs updated. Tests **275 passed (default) + 6 benchmark, 0 failed, 0 skipped**. App DB unchanged |
 | Blocker | None. |
+| B11 (2026-12-13) | **Web application:** Next.js 16.5 + React 19 + TypeScript + Tailwind 4 + shadcn/ui dashboard in `frontend/` (Overview, Upload, Library, Search). New API: `POST /documents/upload` (raw PDF body → existing `register_paths`, SHA-256 dedupe before any write), `GET /documents`, `/documents/batch`, `/documents/{id}`, `/documents/{id}/file` (SHA-256-verified, Range, inline/attachment), `/stats`; CORS; no migration. Tests: backend **360 passed** + 6 benchmark deselected; frontend 28 passed (incl. 5 sidebar navigation regression tests; QA report of dead sidebar links not reproducible in Edge dev/prod), tsc/eslint/build clean; browser e2e in Edge (upload → queued → worker → completed → library → search → open at page 3 of 4 → identical download → duplicate). App DB unchanged (1 doc, 52 chunks); e2e used `docintel_test` + scratch data dir |
 | B10 (2026-12-12) | **Launch readiness (docs only, no new features):** B3–B9 committed as `fc8fb77`. New docs: DEMO_GUIDE (every command re-run in an isolated `docintel_demo` database), PROJECT_SHOWCASE, CAREER_MATERIAL, INTERVIEW_PREPARATION (75 Q&A, code references verified), CODEBASE_WALKTHROUGH; README restructured (Mermaid architecture + ER diagrams, workflows, trade-offs). Verification: **313 passed** + 6 benchmark, compileall and pip check clean; demo ingestion 2/2 completed (19-page paper 8.8 s, 12-page image-only scan with OCR 30.1 s); API health, full-text, vector, hybrid and reranked search verified |
 | B9 (2026-12-12) | **Evaluation + reranker:** qrels v3 = 157 questions (38 v2 unchanged + 119 new, all visually verified; 10 unanswerable). Default hybrid on 147 answerable: R@1 0.585 · R@5 0.816 · R@10 0.891 · MRR 0.687, p50 71 ms. Opt-in local reranker (MiniLM-L-6, Apache-2.0): 0.653 · 0.878 · 0.932 · 0.739 (p=0.04) but p50 1.5–2.1 s, +~1 GB RAM → **not default**. Tests **313 passed** + 6 benchmark. All DBs intact |
 | B8 (2026-12-12) | **Tuning:** batch 16 vs 64 on AC: 894 s vs 995 s, 11.28 vs 10.14 chunks/s, peak worker RAM 1,670 vs 5,095 MB, 0 failures → default 16 (also set in local `.env`, backup kept). Full-text `all_else_coverage` (FTS MRR 0.578 → 0.733, p = 0.013) + quality-based re-OCR (17 garbled scan pages replaced, q35 fixed). Final hybrid R@1 0.632 · R@5 0.895 · R@10 0.974 · MRR@10 0.731 (B7 0.553 / 0.816 / 0.868 / 0.667); synthetic 10k unchanged. Tests **304 passed** + 6 benchmark. App DB and 10k DB unchanged |
@@ -16,7 +17,7 @@ _Last updated: 2026-12-12 (B10)_
 | Next | (1) User reviews the B9 report and the proposed commit breakdown; commit only after approval. (2) Second judge / more questions; cheaper reranking (page-level fusion, shorter passages, int8); abstention signal. |
 | Overall completion | MVP scope complete (B0–B6); 100k+ scale and real-document quality are explicitly *not* proven |
 
-Batches: **B0 infra ✅** · **B1 foundation ✅** · **B2 schema + ingestion + job queue ✅** · **B3 search + API ✅** · **B4 OCR ✅** · **B5 10k benchmark ✅** · **B6 results write-up ✅** · **B7 real-world validation ✅** · **B8 tuning ✅** · **B9 evaluation + reranker ✅**.
+Batches: **B0 infra ✅** · **B1 foundation ✅** · **B2 schema + ingestion + job queue ✅** · **B3 search + API ✅** · **B4 OCR ✅** · **B5 10k benchmark ✅** · **B6 results write-up ✅** · **B7 real-world validation ✅** · **B8 tuning ✅** · **B9 evaluation + reranker ✅** · **B10 launch docs ✅** · **B11 web application ✅**.
 
 ## 2. Problem Statement (mentor — primary scope, do not expand)
 
@@ -322,6 +323,19 @@ Method: a read-only fingerprint (`docs/sql/persistence_snapshot.sql` plus a volu
 | Docs | New: DEMO_GUIDE, PROJECT_SHOWCASE, CAREER_MATERIAL, INTERVIEW_PREPARATION, CODEBASE_WALKTHROUGH. README restructured without removing setup/use/troubleshooting content. ARCHITECTURE: two stale "no reranker" statements corrected |
 | Validation | **313 passed, 0 failed, 0 skipped** (40 s) + **6 benchmark passed**; compileall OK; `pip check` clean; pinned dependency list verified against the venv; symbol and link check of the new docs |
 
+### Batch B11 — Professional web application (2026-12-13) — ACTUAL RESULTS (detail: docs/FRONTEND.md)
+| Area | Result |
+|---|---|
+| Inspection | No upload/list/file endpoint existed (only `/health`, `/search`). Reused: `registration.register_paths` (validation, SHA-256, dedupe, `LocalFileStore`, `document_sources`, `jobs.enqueue`), the existing worker, `SearchService`. Search eligibility requires a current `document_sources` row, so uploads are registered from a real path under `data/uploads/` |
+| Backend | `src/docintel/library.py` (new): listing/filter/sort/pagination, stage derivation (`queued`, `retry_scheduled`, `extracting`, `embedding`, `completed`, `failed`), real `embedded_chunks`, stats, SHA-256-verified file resolution (cached per path/size/mtime), upload spool with byte cap, filename sanitising, message path scrubbing. `api.py`: CORS (configured origins only), 6 routes, upload limit in `/health`. `config.py`: `api_cors_origins`, `upload_max_size_mb` (≤ `max_file_size_mb`), `uploads_dir`. **No schema migration**; no new Python dependency (raw `application/pdf` body instead of multipart → no `python-multipart`) |
+| Frontend | `frontend/` (pnpm): Next.js 16.5.1 (App Router, Cache Components), React 19.3, TypeScript 5, Tailwind 4.3, shadcn/ui 4.24 (Radix), lucide-react, sonner, `cn`; dev: Vitest 5, Testing Library, jsdom (all MIT; playwright-core used only from the scratchpad for the browser run, not a project dependency). System font stack (no Google Fonts fetch at build). Only `NEXT_PUBLIC_API_BASE_URL` configured |
+| Defects found and fixed during B11 | (1) Upload list stayed empty in a real browser: the input's live `FileList` was read after `input.value = ""` (unit test with user-event did not reproduce it; caught by the Edge run) → files copied eagerly. (2) Polling timer reset by upload-progress renders → explicit poll tick. (3) Repeating an identical search did not re-run → nonce in the effect key. (4) `Date.now()` during prerender rejected by Cache Components → deferred |
+| Backend tests | `tests/test_library_units.py` 40 offline (extension/MIME/empty/signature/size by header and by stream, temp cleanup, filename sanitising incl. traversal, path scrubbing, stage derivation, 422/503 mapping, CORS allow/deny, settings validation); `tests/integration/test_library_api_db.py` 7 (upload → one document/source/job → worker → detail/batch/list/stats → hybrid search page 2 → inline/attachment/Range 206; duplicate writes nothing; malformed PDF → `failed/corrupt`; unknown id 404; missing file 404; tampered file not served; traversal name stays in uploads; pagination/escaping/SQL-injection string) |
+| Full suite | `python -m pytest`: **360 passed, 6 deselected (benchmark), 0 failed, 0 skipped** in 96 s |
+| Frontend checks | `pnpm typecheck` clean · `pnpm lint` 0 problems · `pnpm test` **28 passed** · `pnpm build` OK (5 static routes) |
+| Browser e2e (Edge, Playwright, `docintel_test`, scratch data dir, real bge-small model) | 2 files uploaded: valid PDF → 201, Document #2 / Job #2, stays *Queued* without a worker; text file named `.pdf` → 415 “missing %PDF- signature”. Worker started → job succeeded (4 pages, 4 chunks); library row *Completed* 4/4; filter 1 row; overview stats from `/stats`; search “turbine blade corrosion” → #1 `Offshore Audit Report 2026.pdf`, **page 3**, keyword #1 + semantic #1; *Open PDF at page 3* → `…/documents/2/file#page=3`, viewer shows **3 of 4**; download byte-identical, filename preserved; re-upload → *Duplicate*, nothing queued; Range → 206 `bytes 0-7/3370`; 0 unexpected console errors |
+| Data safety | App DB `docintel` before/after: 1 document, 15 pages, 52 chunks, 52 embeddings, 1 succeeded job. Benchmark DBs and datasets not touched. Project `data/` not written. Docker volume, ports and compose file unchanged (DB started with the documented `compose up -d`) |
+
 **Resuming after a reboot:** open a terminal in the project root, run `claude --continue`, and point Claude at this file. Next steps in order: verify WSL (`wsl --version`, `wsl --status`) → B: `wsl --install -d Ubuntu-24.04` (you create the Linux username/password) → D: Docker Engine inside Ubuntu via `wsl -u root` → E: `docker-compose.yml` + git-ignored `.env` (inspect before start; pinned pgvector image; bind `127.0.0.1:5435`) → F: connectivity, `CREATE EXTENSION vector`, persistence across `docker compose down/up` and `wsl --shutdown`. Never touch PostgreSQL on 5432–5434. Do not start B2 until B0 is verified.
 
 ## 4. Environment Findings (Task 0.1)
@@ -465,6 +479,8 @@ Transitive (37): onnxruntime 1.32.0 (MIT), numpy 2.5.5 (BSD/MIT/Zlib/CC0), token
 | `README.md`, `docs/ARCHITECTURE.md`, `docs/INGESTION.md`, `docs/API.md` | Modified (B6) | Measured results, limitations |
 | `src/docintel/rerank.py`, `tests/...` reranker tests, `benchmarks/realworld_qrels_v3*.{jsonl,py}`, `realworld_qrels_build.py`, `rerank_resources.py` | Created (B9) | Reranker, expanded evaluation |
 | `search.py`, `api.py`, `cli.py`, `config.py`, `textquality.py`, `processing.py`, `realworld_eval.py`, docs | Modified (B9) | Reranker wiring, vocabulary fix, evaluator |
+| `src/docintel/library.py`, `tests/test_library_units.py`, `tests/integration/test_library_api_db.py`, `docs/FRONTEND.md`, `frontend/` | Created (B11) | Web-app backend logic, tests, docs, Next.js frontend |
+| `src/docintel/api.py`, `src/docintel/config.py`, `.env.example`, `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md` | Modified (B11) | New routes + CORS, settings, documentation |
 
 ## 9. Tests Performed
 

@@ -18,6 +18,19 @@
                                                                                        reranks top 30 ─► top_k
 ```
 
+B11 adds a local web application on top, without a second pipeline:
+
+```
+ Next.js UI (localhost:3000) ─ HTTP + CORS ─► FastAPI (127.0.0.1:8000)
+   Upload ─ raw application/pdf ─► POST /documents/upload ─ stream to temp + SHA-256 ─ checks ─┬─ duplicate? report, write nothing
+                                                                                              └─ registration.register_paths ─► queued job
+   Library / Overview ─────────────► GET /documents, /documents/batch, /documents/{id}, /stats  (read-only SQL)
+   Search ─────────────────────────► POST /search (unchanged)
+   Open / Download ────────────────► GET /documents/{id}/file  (DB id ─► store path, SHA-256 verified, Range)
+ workers (unchanged) process the queued upload exactly like a CLI-registered file.
+```
+Details: [FRONTEND.md](FRONTEND.md).
+
 Measured at 10,000 PDFs (synthetic): see [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md).
 
 ## Modules (`src/docintel/`)
@@ -37,7 +50,8 @@ Measured at 10,000 PDFs (synthetic): see [BENCHMARK_RESULTS.md](BENCHMARK_RESULT
 | `textquality.py` | B8: vocabulary-based text-quality score that flags garbled text layers for OCR |
 | `rerank.py` | B9: optional local cross-encoder reranking (fastembed ONNX), lazy loading, RRF fallback |
 | `search.py` | B3: full-text (GIN) + vector (HNSW) retrievers, RRF fusion, eligibility filter, `SearchService` |
-| `api.py` | B3: FastAPI app (`/health`, `/search`), psycopg_pool, shared query embedder, safe error mapping |
+| `api.py` | B3: FastAPI app (`/health`, `/search`), psycopg_pool, shared query embedder, safe error mapping. B11: CORS, `/stats`, `/documents…` routes, upload and file serving |
+| `library.py` | B11: document listing/details/stage derivation, stats, verified original-file resolution, upload spooling, filename sanitising, hand-off of uploads to `registration.register_paths` |
 | `cli.py` | `python -m docintel …` (incl. `search`, `serve`) |
 | `logging_setup.py` | JSON-lines logs (ids, counts, timings; never document text or secrets) |
 
@@ -64,6 +78,15 @@ Measured at 10,000 PDFs (synthetic): see [BENCHMARK_RESULTS.md](BENCHMARK_RESULT
   The 10k benchmark shows why: on identifier-style queries full-text reached Recall@10 = 1.00
   while vector-only reached 0.04; hybrid kept 1.00.
 * **Plain SQL + psycopg 3** (AD-26), server-side parameters everywhere.
+* **Web uploads reuse registration** (B11): an upload is streamed to a private temp file, checked
+  (extension, Content-Type, size, `%PDF-` signature), de-duplicated by SHA-256 *before* anything is written, then
+  handed to the same `register_paths` the CLI uses. Raw `application/pdf` bodies instead of multipart: true
+  streaming with a byte cap, real browser progress, and no extra dependency (`python-multipart`).
+* **Files are served by id, never by path** (B11): the file endpoint derives candidate locations from the
+  database and serves one only if it hashes to the document's SHA-256 (cached per file version), so Range
+  requests from PDF viewers stay cheap and a swapped file is never served. `#page=N` is handled by the browser.
+* **No schema change for B11**: listing, stages and stats are read from the existing tables
+  (`documents`, `ingestion_jobs`, `chunks`, `embeddings`, `pages`).
 
 ## Scale design
 
